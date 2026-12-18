@@ -246,7 +246,10 @@ the repository (--git-path "" is the repository root); the source keeps what
 you do not give. A change to a Git repository URL turns off the stack's runs on
 push and its pull request plans.
 A change of the source alone needs an API key with at least the Write role;
-a change with --name or --worker-pool-id needs the Admin role.`,
+a change with --name or --worker-pool-id needs the Admin role.
+The state mode (managed or external) is fixed when the stack is created. To
+use the other mode, create a new stack; Zenfra does not move existing state
+to it.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		f := cmd.Flags()

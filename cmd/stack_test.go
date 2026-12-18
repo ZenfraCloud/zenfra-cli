@@ -192,6 +192,27 @@ func TestStackCreateChecksStateModeMismatch(t *testing.T) {
 	}
 }
 
+func TestStackGetStateMode(t *testing.T) {
+	api := writeAPI(t, fixture(t, "stack_external.json"))
+	stdout, _, err := runCLI(t, "stack", "get", "65f0c0ffee0000000000d001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout, "\nState Mode: external\n") {
+		t.Errorf("stdout = %q, want State Mode: external", stdout)
+	}
+	if reqs := api.Requests(); len(reqs) != 1 || reqs[0].Method != "GET" {
+		t.Errorf("requests = %+v, want one GET", reqs)
+	}
+}
+
+// The state mode is fixed at creation: stack update has no flag for it.
+func TestStackUpdateHasNoStateMode(t *testing.T) {
+	api := writeAPI(t, fixture(t, "stack.json"))
+	_, _, err := runCLI(t, "stack", "update", "65f0c0ffee0000000000d001", "--state-mode", "external")
+	noRequest(t, api, err, "unknown flag: --state-mode")
+}
+
 func TestStackUpdate(t *testing.T) {
 	cases := []struct {
 		name string
