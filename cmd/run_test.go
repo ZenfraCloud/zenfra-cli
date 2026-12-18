@@ -222,3 +222,19 @@ func TestRunCreateHelpSaysTaskIsReserved(t *testing.T) {
 		}
 	}
 }
+
+// A destroy run plans first and waits for approval (zenfra-cloud destroy
+// approval), so neither help may say it destroys at once.
+func TestRunHelpDescribesTheDestroyFlow(t *testing.T) {
+	create := runCreateCmd.Long
+	want := "DESTROY   plan the destruction of the stack's resources, wait for approval, then destroy"
+	if !strings.Contains(create, want) {
+		t.Errorf("run create help does not contain %q:\n%s", want, create)
+	}
+	if !strings.Contains(create, "nothing to destroy finishes without approval") {
+		t.Errorf("run create help does not say an empty destroy needs no approval:\n%s", create)
+	}
+	if !strings.Contains(runApproveCmd.Long, "DESTROY run") {
+		t.Errorf("run approve help does not mention destroy runs:\n%s", runApproveCmd.Long)
+	}
+}

@@ -177,8 +177,9 @@ zenfra config get api_url
 - Run types: `TRACKED`, `PROPOSED` (alias `PLAN`), `DESTROY` and `TASK`.
   `TASK` is reserved: custom task commands are not supported yet.
   `run create --type DESTROY` submits a destroy run with no confirmation
-  prompt. By default a destroy run needs no approval, so it can run as soon
-  as a worker takes it.
+  prompt. A destroy run plans first and waits at `AWAITING_APPROVAL`; nothing
+  is destroyed until it is approved. A destroy with nothing to destroy
+  finishes without approval.
 - A stack created without `--worker-pool-id` has no worker pool. Public pool
   execution is turned on in the web app only.
 - A stack's source is a Git repository URL or a repository of a VCS
@@ -189,8 +190,10 @@ zenfra config get api_url
   the branch and path you do not give. A `stack update` that changes only the
   source needs an API key with at least the Write role; `stack create` and a
   `stack update` with `--name` or `--worker-pool-id` need the Admin role.
-- `run approve` records your approval. When the run needs more approvals,
-  the CLI shows "approval N of M recorded" and the run keeps waiting.
+- `run approve` records your approval of a `TRACKED` or `DESTROY` run. When
+  the run needs more approvals, the CLI shows "approval N of M recorded" and
+  the run keeps waiting. Approving a destroy run destroys the resources its
+  plan lists.
 - `space list`, `stack list`, `run list` and `bundle list` show only the first
   page that the API returns: at most 100 spaces or stacks, 20 runs or 50
   bundles. There are no paging flags yet. When a list is that long, a note on
@@ -270,7 +273,7 @@ variables are missing.
 - The credentials file has mode 0600 and is not encrypted.
 - The delete commands and `run cancel` ask for confirmation; `--yes` skips
   the prompt. `run create` asks nothing: `--type DESTROY` submits a destroy
-  run that a worker can start at once.
+  run, which plans and then waits for approval.
 - An API error never shows the key that the request sent: the CLI removes it.
   A usage error repeats the arguments as you typed them, so give your key
   with the prompt or `ZENFRA_API_TOKEN`, not as an argument.
