@@ -12,14 +12,14 @@ import (
 
 func TestStackCreate(t *testing.T) {
 	api := writeAPI(t, fixture(t, "stack.json"))
-	_, _, err := runCLI(t, "stack", "create", "--name", "network", "--space-id", "c1",
+	_, _, err := runCLI(t, "stack", "create", "--state-mode", "managed", "--name", "network", "--space-id", "c1",
 		"--engine", "opentofu", "--engine-version", "1.8.0", "--git-repository", "https://git.example.test/infra.git",
 		"--git-path", "network")
 	if err != nil {
 		t.Fatal(err)
 	}
 	oneRequest(t, api, "POST", "/api/v1/stacks", map[string]any{
-		"space_id": "c1", "name": "network",
+		"space_id": "c1", "name": "network", "state_management": map[string]any{"mode": "managed"},
 		"iac": map[string]any{"engine": "opentofu", "version": "1.8.0"},
 		"source": map[string]any{"type": "raw_git", "raw_git": map[string]any{
 			"url": "https://git.example.test/infra.git", "path": "network",
@@ -30,7 +30,7 @@ func TestStackCreate(t *testing.T) {
 
 func TestStackCreateSlugPoolBranch(t *testing.T) {
 	api := writeAPI(t, fixture(t, "stack.json"))
-	_, _, err := runCLI(t, "stack", "create", "--name", "network", "--space-id", "c1", "--slug", "net",
+	_, _, err := runCLI(t, "stack", "create", "--state-mode", "managed", "--name", "network", "--space-id", "c1", "--slug", "net",
 		"--worker-pool-id", "e1", "--engine", "terraform", "--engine-version", "1.9.0",
 		"--git-repository", "https://git.example.test/infra.git", "--git-branch", "release")
 	if err != nil {
@@ -38,6 +38,7 @@ func TestStackCreateSlugPoolBranch(t *testing.T) {
 	}
 	oneRequest(t, api, "POST", "/api/v1/stacks", map[string]any{
 		"space_id": "c1", "name": "network", "slug": "net", "worker_pool_id": "e1",
+		"state_management": map[string]any{"mode": "managed"},
 		"iac": map[string]any{"engine": "terraform", "version": "1.9.0"},
 		"source": map[string]any{"type": "raw_git", "raw_git": map[string]any{
 			"url": "https://git.example.test/infra.git", "ref": map[string]any{"type": "branch", "name": "release"},
@@ -46,7 +47,7 @@ func TestStackCreateSlugPoolBranch(t *testing.T) {
 }
 
 func TestStackCreateNeedsEngine(t *testing.T) {
-	base := []string{"stack", "create", "--name", "n", "--space-id", "c1", "--git-repository", "https://git.example.test/r.git"}
+	base := []string{"stack", "create", "--state-mode", "managed", "--name", "n", "--space-id", "c1", "--git-repository", "https://git.example.test/r.git"}
 	for _, c := range []struct {
 		args []string
 		want string
@@ -62,7 +63,7 @@ func TestStackCreateNeedsEngine(t *testing.T) {
 
 func TestStackCreateRemovedDescription(t *testing.T) {
 	api := writeAPI(t, fixture(t, "stack.json"))
-	_, _, err := runCLI(t, "stack", "create", "--name", "n", "--space-id", "c1", "--engine", "opentofu",
+	_, _, err := runCLI(t, "stack", "create", "--state-mode", "managed", "--name", "n", "--space-id", "c1", "--engine", "opentofu",
 		"--engine-version", "1.8.0", "--git-repository", "https://git.example.test/r.git", "--description", "x")
 	noRequest(t, api, err, "unknown flag: --description")
 }
@@ -70,12 +71,48 @@ func TestStackCreateRemovedDescription(t *testing.T) {
 // The server validates the repository URL; the CLI sends it and shows the API error.
 func TestStackCreateSendsURLUnchecked(t *testing.T) {
 	api := writeAPI(t, fixture(t, "stack.json"))
-	if _, _, err := runCLI(t, "stack", "create", "--name", "n", "--space-id", "c1", "--engine", "opentofu",
+	if _, _, err := runCLI(t, "stack", "create", "--state-mode", "managed", "--name", "n", "--space-id", "c1", "--engine", "opentofu",
 		"--engine-version", "1.8.0", "--git-repository", "git@git.example.test:org/r.git"); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(api.Requests()); n != 1 {
 		t.Errorf("sent %d requests, want 1", n)
+	}
+}
+
+// Each mode is sent as given, in a state_management block, in one POST.
+func TestStackCreateStateMode(t *testing.T) {
+	for mode, answer := range map[string]string{"managed": "stack.json", "external": "stack_external.json"} {
+		api := writeAPI(t, fixture(t, answer))
+		if _, _, err := runCLI(t, "stack", "create", "--state-mode", mode, "--name", "network", "--space-id", "c1",
+			"--engine", "opentofu", "--engine-version", "1.8.0", "--git-repository", "https://git.example.test/infra.git"); err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		oneRequest(t, api, "POST", "/api/v1/stacks", map[string]any{
+			"space_id": "c1", "name": "network", "state_management": map[string]any{"mode": mode},
+			"iac": map[string]any{"engine": "opentofu", "version": "1.8.0"},
+			"source": map[string]any{"type": "raw_git", "raw_git": map[string]any{
+				"url": "https://git.example.test/infra.git", "ref": map[string]any{"type": "branch", "name": "main"},
+			}},
+		})
+	}
+}
+
+// --state-mode has no default and takes exactly managed or external: a
+// missing flag and any other value get the same message, before any request.
+func TestStackCreateRefusesStateMode(t *testing.T) {
+	base := []string{"stack", "create", "--name", "n", "--space-id", "c1", "--engine", "opentofu",
+		"--engine-version", "1.8.0", "--git-repository", "https://git.example.test/r.git"}
+	for _, extra := range [][]string{nil, {"--state-mode", ""}, {"--state-mode", "  "}, {"--state-mode", " external"},
+		{"--state-mode", "External"}, {"--state-mode", "hybrid"}} {
+		api := writeAPI(t, fixture(t, "stack.json"))
+		_, _, err := runCLI(t, append(append([]string{}, base...), extra...)...)
+		noRequest(t, api, err, "--state-mode must be managed or external")
+		for _, want := range []string{"Zenfra stores and locks the Terraform state", `own backend "s3" block`} {
+			if err != nil && !strings.Contains(err.Error(), want) {
+				t.Errorf("%q: err = %v, want %q", extra, err, want)
+			}
+		}
 	}
 }
 
@@ -132,7 +169,7 @@ func TestStackCreateRefusesBlankRequired(t *testing.T) {
 		"--engine-version": "1.8.0", "--git-repository": "https://git.example.test/r.git"}
 	for blank := range valid {
 		for _, value := range []string{"", "  "} {
-			args := []string{"stack", "create"}
+			args := []string{"stack", "create", "--state-mode", "managed"}
 			for flag, v := range valid {
 				if flag == blank {
 					v = value
@@ -152,13 +189,13 @@ var vcsFlags = []string{"--vcs-provider", "gitlab",
 
 func TestStackCreateVCS(t *testing.T) {
 	api := writeAPI(t, fixture(t, "stack_vcs.json"))
-	args := append([]string{"stack", "create", "--name", "network-vcs", "--space-id", "c1",
+	args := append([]string{"stack", "create", "--state-mode", "managed", "--name", "network-vcs", "--space-id", "c1",
 		"--engine", "terraform", "--engine-version", "1.9.0", "--git-path", "infra"}, vcsFlags...)
 	if _, _, err := runCLI(t, args...); err != nil {
 		t.Fatal(err)
 	}
 	oneRequest(t, api, "POST", "/api/v1/stacks", map[string]any{
-		"space_id": "c1", "name": "network-vcs",
+		"space_id": "c1", "name": "network-vcs", "state_management": map[string]any{"mode": "managed"},
 		"iac": map[string]any{"engine": "terraform", "version": "1.9.0"},
 		"source": map[string]any{"type": "vcs", "vcs": map[string]any{
 			"provider": "gitlab", "integration_id": "65f0c0ffee0000000000a101",
@@ -171,7 +208,7 @@ func TestStackCreateVCS(t *testing.T) {
 // The source flags are checked before any request: one source, and the
 // three vcs flags together.
 func TestStackCreateSourceFlagRules(t *testing.T) {
-	base := []string{"stack", "create", "--name", "n", "--space-id", "c1", "--engine", "terraform", "--engine-version", "1.9.0"}
+	base := []string{"stack", "create", "--state-mode", "managed", "--name", "n", "--space-id", "c1", "--engine", "terraform", "--engine-version", "1.9.0"}
 	for _, c := range []struct {
 		name string
 		args []string
@@ -197,7 +234,7 @@ func TestStackCreateRefusesBlankVCS(t *testing.T) {
 			flags := append([]string{}, vcsFlags...)
 			flags[i+1] = value
 			api := writeAPI(t, fixture(t, "stack_vcs.json"))
-			_, _, err := runCLI(t, append([]string{"stack", "create", "--name", "n", "--space-id", "c1",
+			_, _, err := runCLI(t, append([]string{"stack", "create", "--state-mode", "managed", "--name", "n", "--space-id", "c1",
 				"--engine", "terraform", "--engine-version", "1.9.0"}, flags...)...)
 			noRequest(t, api, err, strings.TrimPrefix(vcsFlags[i], "--")+" is required")
 		}

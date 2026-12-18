@@ -277,6 +277,8 @@ type CreateStackRequest struct {
 	WorkerPoolID string      `json:"worker_pool_id,omitempty"`
 	IAC          IACTool     `json:"iac"`
 	Source       StackSource `json:"source"`
+	// StateManagement is always sent, so the API default never decides the mode.
+	StateManagement StackStateManagement `json:"state_management"`
 }
 
 // UpdateStackRequest is the body of PUT /stacks/{id}; a nil field is left

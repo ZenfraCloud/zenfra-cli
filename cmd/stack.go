@@ -78,6 +78,11 @@ var stackListBundlesCmd = &cobra.Command{
 
 var stackCreateRequired = []string{"name", "space-id", "engine", "engine-version"}
 
+// stateModeValues explains the values of --state-mode, in the create help and
+// in the error for a missing or wrong value.
+const stateModeValues = `  managed   Zenfra stores and locks the Terraform state; the code declares no backend block.
+  external  The code declares its own backend "s3" block; Zenfra never reads or writes the state.`
+
 // vcsSourceFlags give a source through a VCS integration; they go together.
 var vcsSourceFlags = []string{"vcs-provider", "vcs-integration-id", "vcs-repository-id"}
 
@@ -113,7 +118,19 @@ var stackCreateCmd = &cobra.Command{
 --vcs-integration-id and --vcs-repository-id together). 'zenfra stack get'
 of a stack that uses the integration shows its provider and integration ID;
 'zenfra vcs-integration list-repositories <integration-id>' shows the
-repository IDs. The server checks the engine, the version and the source.`,
+repository IDs. The server checks the engine, the version and the source.
+
+--state-mode says who owns the Terraform state. It has no default, and it
+cannot be changed after the stack is created:
+` + stateModeValues,
+	// PreRunE runs before Cobra's required-flag check, so a missing
+	// --state-mode and a wrong value get the same message. Exact values only.
+	PreRunE: func(cmd *cobra.Command, args []string) error {
+		if m := flagValue(cmd, "state-mode"); m != "managed" && m != "external" {
+			return fmt.Errorf("--state-mode must be managed or external; it cannot be changed after creation:\n%s", stateModeValues)
+		}
+		return nil
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		flag := func(name string) string { return flagValue(cmd, name) }
 		// The flag groups decide the source by presence; a flag given as ""
@@ -132,12 +149,13 @@ repository IDs. The server checks the engine, the version and the source.`,
 			}
 		}
 		req := &types.CreateStackRequest{
-			SpaceID:      flag("space-id"),
-			Name:         flag("name"),
-			Slug:         flag("slug"),
-			WorkerPoolID: flag("worker-pool-id"),
-			IAC:          types.IACTool{Engine: flag("engine"), Version: flag("engine-version")},
-			Source:       newStackSource(cmd, vcs, flag("git-branch"), flag("git-path")),
+			SpaceID:         flag("space-id"),
+			Name:            flag("name"),
+			Slug:            flag("slug"),
+			WorkerPoolID:    flag("worker-pool-id"),
+			IAC:             types.IACTool{Engine: flag("engine"), Version: flag("engine-version")},
+			Source:          newStackSource(cmd, vcs, flag("git-branch"), flag("git-path")),
+			StateManagement: types.StackStateManagement{Mode: flag("state-mode")},
 		}
 
 		client := apiclient.New()
@@ -400,9 +418,12 @@ func init() {
 	stackCreateCmd.Flags().String("vcs-repository-id", "", "Repository ID within that VCS integration")
 	stackCreateCmd.Flags().String("git-branch", "main", "Git branch to use")
 	stackCreateCmd.Flags().String("git-path", "", "Path within the repository; the repository root when omitted")
+	stackCreateCmd.Flags().String("state-mode", "", "Who owns the Terraform state: managed or external (required; cannot be changed later)")
 	for _, name := range stackCreateRequired {
 		_ = stackCreateCmd.MarkFlagRequired(name)
 	}
+	// Checked in PreRunE, not in stackCreateRequired; marked for the help.
+	_ = stackCreateCmd.MarkFlagRequired("state-mode")
 	stackCreateCmd.MarkFlagsRequiredTogether(vcsSourceFlags...)
 	stackCreateCmd.MarkFlagsMutuallyExclusive("git-repository", "vcs-repository-id")
 	stackCreateCmd.MarkFlagsOneRequired("git-repository", "vcs-repository-id")
