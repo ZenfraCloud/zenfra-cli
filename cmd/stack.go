@@ -261,8 +261,9 @@ a change with --name or --worker-pool-id needs the Admin role.`,
 			}
 			req.Source = src
 		}
-		// One request, never two: the general update writes every field in one
-		// write, and a refusal is not tried again through the other route.
+		// One PUT, never two (a partial source reads the stack first): the
+		// general update writes every field it is given in one write, and a
+		// refusal is not tried again through the other route.
 		if req.Name == nil && req.WorkerPoolID == nil {
 			// A source-only change takes the source route, which needs Write
 			// on the stack's space; the general update needs Admin.
