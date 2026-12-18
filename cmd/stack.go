@@ -76,17 +76,57 @@ var stackListBundlesCmd = &cobra.Command{
 	},
 }
 
-var stackCreateRequired = []string{"name", "space-id", "engine", "engine-version", "git-repository"}
+var stackCreateRequired = []string{"name", "space-id", "engine", "engine-version"}
+
+// vcsSourceFlags give a source through a VCS integration; they go together.
+var vcsSourceFlags = []string{"vcs-provider", "vcs-integration-id", "vcs-repository-id"}
+
+// flagValue returns the value of a string flag of cmd.
+func flagValue(cmd *cobra.Command, name string) string {
+	v, _ := cmd.Flags().GetString(name)
+	return v
+}
+
+// newStackSource builds a raw_git source from --git-repository, or with vcs a
+// vcs source from the --vcs-* flags, on the branch and path given.
+func newStackSource(cmd *cobra.Command, vcs bool, branch, path string) types.StackSource {
+	ref := types.StackSourceRef{Type: "branch", Name: branch}
+	if vcs {
+		return types.StackSource{Type: "vcs", VCS: &types.StackSourceVCS{
+			Provider:      flagValue(cmd, "vcs-provider"),
+			IntegrationID: flagValue(cmd, "vcs-integration-id"),
+			RepositoryID:  flagValue(cmd, "vcs-repository-id"),
+			Ref:           ref,
+			Path:          path,
+		}}
+	}
+	return types.StackSource{Type: "raw_git", RawGit: &types.StackSourceRawGit{
+		URL: flagValue(cmd, "git-repository"), Ref: ref, Path: path,
+	}}
+}
 
 var stackCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a new stack",
-	Long: `Create a new stack in a space, with its source in a git repository.
-The server checks the engine, the version and the repository URL.`,
+	Long: `Create a new stack in a space. Its source is either a Git repository URL
+(--git-repository) or a repository of a VCS integration (--vcs-provider,
+--vcs-integration-id and --vcs-repository-id together). 'zenfra stack get'
+of a stack that uses the integration shows its provider and integration ID;
+'zenfra vcs-integration list-repositories <integration-id>' shows the
+repository IDs. The server checks the engine, the version and the source.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		flag := func(name string) string { v, _ := cmd.Flags().GetString(name); return v }
-		// MarkFlagRequired accepts an explicit "" or spaces; refuse them here.
-		for _, name := range stackCreateRequired {
+		flag := func(name string) string { return flagValue(cmd, name) }
+		// The flag groups decide the source by presence; a flag given as ""
+		// still counts as present, so the source is chosen by Changed.
+		vcs := !cmd.Flags().Changed("git-repository")
+		required := append([]string{}, stackCreateRequired...)
+		if vcs {
+			required = append(required, vcsSourceFlags...)
+		} else {
+			required = append(required, "git-repository")
+		}
+		// MarkFlagRequired and the flag groups accept an explicit "" or spaces; refuse them here.
+		for _, name := range required {
 			if err := utils.ValidateRequired(name, flag(name)); err != nil {
 				return err
 			}
@@ -97,11 +137,7 @@ The server checks the engine, the version and the repository URL.`,
 			Slug:         flag("slug"),
 			WorkerPoolID: flag("worker-pool-id"),
 			IAC:          types.IACTool{Engine: flag("engine"), Version: flag("engine-version")},
-			Source: types.StackSource{Type: "raw_git", RawGit: &types.StackSourceRawGit{
-				URL:  flag("git-repository"),
-				Ref:  types.StackSourceRef{Type: "branch", Name: flag("git-branch")},
-				Path: flag("git-path"),
-			}},
+			Source:       newStackSource(cmd, vcs, flag("git-branch"), flag("git-path")),
 		}
 
 		client := apiclient.New()
@@ -115,29 +151,129 @@ The server checks the engine, the version and the repository URL.`,
 	},
 }
 
+// stackSourceFlags are the flags of stack update that change the source.
+var stackSourceFlags = append([]string{"git-repository", "git-branch", "git-path"}, vcsSourceFlags...)
+
+// updatedSource is the source that stack update sends. A complete source
+// (a repository, --git-branch and --git-path) is built from the flags alone.
+// Otherwise the stack is read first and keeps the repository, branch and
+// path that the flags do not give.
+func updatedSource(cmd *cobra.Command, client *apiclient.Client, stackID string) (*types.StackSource, error) {
+	f := cmd.Flags()
+	git, vcs := f.Changed("git-repository"), f.Changed("vcs-repository-id")
+	branch, path := flagValue(cmd, "git-branch"), flagValue(cmd, "git-path")
+	if (git || vcs) && f.Changed("git-branch") && f.Changed("git-path") {
+		src := newStackSource(cmd, vcs, branch, path)
+		return &src, nil
+	}
+
+	// The read and the write are not one operation: a source change that
+	// someone else makes between them is overwritten.
+	stack, err := client.GetStackDetails(stackID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get stack details: %w", err)
+	}
+	cur := stack.Source
+	var ref types.StackSourceRef
+	var curPath string
+	// Keep only a source whose type names its one arm, so a write never
+	// changes the type of a source the CLI does not know.
+	switch {
+	case cur.Type == "raw_git" && cur.RawGit != nil && cur.VCS == nil:
+		ref, curPath = cur.RawGit.Ref, cur.RawGit.Path
+	case cur.Type == "vcs" && cur.VCS != nil && cur.RawGit == nil:
+		ref, curPath = cur.VCS.Ref, cur.VCS.Path
+	default:
+		return nil, fmt.Errorf("stack %s has a source of type %q: give --git-repository or the --vcs-* flags, with --git-branch and --git-path", stackID, cur.Type)
+	}
+	if !f.Changed("git-branch") {
+		branch = ref.Name
+	}
+	if !f.Changed("git-path") {
+		path = curPath
+	}
+	if git || vcs {
+		src := newStackSource(cmd, vcs, branch, path)
+		return &src, nil
+	}
+	ref = types.StackSourceRef{Type: "branch", Name: branch}
+	if cur.RawGit != nil {
+		raw := *cur.RawGit
+		raw.Ref, raw.Path = ref, path
+		return &types.StackSource{Type: "raw_git", RawGit: &raw}, nil
+	}
+	v := *cur.VCS
+	v.Ref, v.Path = ref, path
+	return &types.StackSource{Type: "vcs", VCS: &v}, nil
+}
+
 var stackUpdateCmd = &cobra.Command{
 	Use:   "update <stack-id>",
 	Short: "Update an existing stack",
-	Long: `Update a stack's name or worker pool. Only the flags you give are changed.
+	Long: `Update a stack's name, worker pool or source. Only the flags you give are
+changed.
 --worker-pool-id moves the stack to that private pool and turns off the public
-pool; --worker-pool-id "" leaves the stack unassigned.`,
+pool; --worker-pool-id "" leaves the stack unassigned.
+The source is a Git repository URL (--git-repository) or a repository of a VCS
+integration (--vcs-provider, --vcs-integration-id and --vcs-repository-id
+together). --git-branch and --git-path change the branch and the path within
+the repository (--git-path "" is the repository root); the source keeps what
+you do not give. A change to a Git repository URL turns off the stack's runs on
+push and its pull request plans.
+A change of the source alone needs an API key with at least the Write role;
+a change with --name or --worker-pool-id needs the Admin role.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		f := cmd.Flags()
 		req := &types.UpdateStackRequest{}
-		if cmd.Flags().Changed("name") {
-			name, _ := cmd.Flags().GetString("name")
+		if f.Changed("name") {
+			name, _ := f.GetString("name")
 			req.Name = &name
 		}
-		if cmd.Flags().Changed("worker-pool-id") {
-			poolID, _ := cmd.Flags().GetString("worker-pool-id")
+		if f.Changed("worker-pool-id") {
+			poolID, _ := f.GetString("worker-pool-id")
 			public := false
 			req.WorkerPoolID, req.AllowPublicPool = &poolID, &public
 		}
-		if req.Name == nil && req.WorkerPoolID == nil {
-			return fmt.Errorf("give --name or --worker-pool-id")
+		sourceChanged := false
+		for _, name := range stackSourceFlags {
+			if !f.Changed(name) {
+				continue
+			}
+			sourceChanged = true
+			// --git-path "" is the repository root; every other source flag needs a value.
+			if name == "git-path" {
+				continue
+			}
+			if err := utils.ValidateRequired(name, flagValue(cmd, name)); err != nil {
+				return err
+			}
+		}
+		if req.Name == nil && req.WorkerPoolID == nil && !sourceChanged {
+			return fmt.Errorf("give --name, --worker-pool-id or a source flag (--git-repository, --vcs-*, --git-branch, --git-path)")
 		}
 
 		client := apiclient.New()
+		if sourceChanged {
+			src, err := updatedSource(cmd, client, args[0])
+			if err != nil {
+				return err
+			}
+			req.Source = src
+		}
+		// One PUT, never two (a partial source reads the stack first): the
+		// general update writes every field it is given in one write, and a
+		// refusal is not tried again through the other route.
+		if req.Name == nil && req.WorkerPoolID == nil {
+			// A source-only change takes the source route, which needs Write
+			// on the stack's space; the general update needs Admin.
+			updated, err := client.UpdateStackSource(args[0], req.Source)
+			if err != nil {
+				return fmt.Errorf("failed to update stack source: %w", err)
+			}
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Source of stack '%s' updated successfully!\n", args[0])
+			return formatters.PrintOutput(updated)
+		}
 		stack, err := client.UpdateStack(args[0], req)
 		if err != nil {
 			return fmt.Errorf("failed to update stack: %w", err)
@@ -258,16 +394,30 @@ func init() {
 	stackCreateCmd.Flags().String("engine", "", "IaC engine: terraform or opentofu (required)")
 	stackCreateCmd.Flags().String("engine-version", "", "IaC engine version, such as 1.8.0 (required)")
 	stackCreateCmd.Flags().String("worker-pool-id", "", "Private worker pool ID; omitting it leaves the stack unassigned")
-	stackCreateCmd.Flags().String("git-repository", "", "Git repository URL (required)")
+	stackCreateCmd.Flags().String("git-repository", "", "Git repository URL (a source without a VCS integration)")
+	stackCreateCmd.Flags().String("vcs-provider", "", "Provider of the VCS integration: github, gitlab, bitbucket or azure_devops")
+	stackCreateCmd.Flags().String("vcs-integration-id", "", "VCS integration ID")
+	stackCreateCmd.Flags().String("vcs-repository-id", "", "Repository ID within that VCS integration")
 	stackCreateCmd.Flags().String("git-branch", "main", "Git branch to use")
-	stackCreateCmd.Flags().String("git-path", "", "Path within the Git repository")
+	stackCreateCmd.Flags().String("git-path", "", "Path within the repository; the repository root when omitted")
 	for _, name := range stackCreateRequired {
 		_ = stackCreateCmd.MarkFlagRequired(name)
 	}
+	stackCreateCmd.MarkFlagsRequiredTogether(vcsSourceFlags...)
+	stackCreateCmd.MarkFlagsMutuallyExclusive("git-repository", "vcs-repository-id")
+	stackCreateCmd.MarkFlagsOneRequired("git-repository", "vcs-repository-id")
 
 	// Update command flags
 	stackUpdateCmd.Flags().StringP("name", "n", "", "New name for the stack")
 	stackUpdateCmd.Flags().String("worker-pool-id", "", "Private worker pool ID; \"\" leaves the stack unassigned")
+	stackUpdateCmd.Flags().String("git-repository", "", "New Git repository URL (a source without a VCS integration)")
+	stackUpdateCmd.Flags().String("vcs-provider", "", "Provider of the VCS integration: github, gitlab, bitbucket or azure_devops")
+	stackUpdateCmd.Flags().String("vcs-integration-id", "", "VCS integration ID")
+	stackUpdateCmd.Flags().String("vcs-repository-id", "", "Repository ID within that VCS integration")
+	stackUpdateCmd.Flags().String("git-branch", "", "New Git branch; the current one when omitted")
+	stackUpdateCmd.Flags().String("git-path", "", "New path within the repository; the current one when omitted, \"\" for the root")
+	stackUpdateCmd.MarkFlagsRequiredTogether(vcsSourceFlags...)
+	stackUpdateCmd.MarkFlagsMutuallyExclusive("git-repository", "vcs-repository-id")
 
 	// Delete command flags
 	stackDeleteCmd.Flags().BoolP("yes", "y", false, "Skip confirmation prompt")

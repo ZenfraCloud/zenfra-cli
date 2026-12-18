@@ -868,6 +868,7 @@ var listCalls = []listCall{
 	{"bundles", func(c *Client) (any, int, error) { v, err := c.ListBundles(); return v, len(v), err }},
 	{"pools", func(c *Client) (any, int, error) { v, err := c.ListWorkerPools(); return v, len(v), err }},
 	{"stack bundles", func(c *Client) (any, int, error) { v, err := c.ListStackBundles("s1"); return v, len(v), err }},
+	{"vcs repositories", func(c *Client) (any, int, error) { v, err := c.ListVCSRepositories("i1"); return v, len(v), err }},
 }
 
 // bodyServer answers every request with body and records the last request URL.
@@ -979,6 +980,21 @@ func TestListEndpoints(t *testing.T) {
 		}
 		sameJSON(t, "auto row", fixtureItem(t, "stack_bundles_list.json", "auto_attached", 0), got[2])
 	})
+	t.Run("vcs repositories", func(t *testing.T) {
+		var u url.URL
+		got, err := bodyServer(t, readFixture(t, "vcs_repositories_list.json"), &u).ListVCSRepositories("65f0c0ffee0000000000a101")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u.Path != "/api/v1/vcs/integrations/65f0c0ffee0000000000a101/repos" || u.RawQuery != "" {
+			t.Errorf("path %s query %q", u.Path, u.RawQuery)
+		}
+		if len(got) != 2 || got[0].ID != "65f0c0ffee0000000000a201" || got[0].Provider != "gitlab" || !got[0].Enabled ||
+			got[0].ProviderRepo.FullName != "platform/network" || got[0].ProviderRepo.DefaultBranch != "main" || got[1].Enabled {
+			t.Errorf("repositories %+v", got)
+		}
+		sameJSON(t, "repository", fixtureItem(t, "vcs_repositories_list.json", "repositories", 0), got[0])
+	})
 }
 
 // A list response without its expected key is an error, never an empty list.
@@ -999,6 +1015,7 @@ func TestListEmptyArrayIsEmptyList(t *testing.T) {
 	bodies := map[string]string{
 		"spaces": `{"spaces":[]}`, "stacks": `{"stacks":null}`, "runs": `{"runs":[]}`,
 		"bundles": `{"bundles":[]}`, "pools": `{"pools":[]}`, "stack bundles": `{"attachments":[],"auto_attached":null}`,
+		"vcs repositories": `{"repositories":[]}`,
 	}
 	for _, lc := range listCalls {
 		got, n, err := lc.call(bodyServer(t, bodies[lc.name], nil))
@@ -1205,6 +1222,28 @@ func TestCreateStackBody(t *testing.T) {
 		}
 		sameJSON(t, c.name, c.want, json.RawMessage(got.body))
 	}
+}
+
+// PUT /stacks/{id}/source takes {"source": ...} and answers the source and
+// the triggers, not a stack.
+func TestUpdateStackSource(t *testing.T) {
+	src := types.StackSource{Type: "vcs", VCS: &types.StackSourceVCS{Provider: "gitlab", IntegrationID: "a101",
+		RepositoryID: "a201", Ref: types.StackSourceRef{Type: "branch", Name: "release"}, Path: "infra"}}
+	var got recorded
+	updated, err := recordServer(t, "stack_source_update.json", &got).UpdateStackSource("d1", &src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.method != "PUT" || got.path != "/api/v1/stacks/d1/source" {
+		t.Errorf("request %s %s", got.method, got.path)
+	}
+	sameJSON(t, "body", `{"source":{"type":"vcs","vcs":{"provider":"gitlab","integration_id":"a101",
+		"repository_id":"a201","ref":{"type":"branch","name":"release"},"path":"infra"}}}`, json.RawMessage(got.body))
+	if updated.Source.VCS == nil || updated.Source.VCS.RepositoryID != "65f0c0ffee0000000000a201" ||
+		!updated.Triggers.OnPush.Enabled || updated.Triggers.OnPullRequest.Enabled {
+		t.Errorf("updated = %+v", updated)
+	}
+	sameJSON(t, "answer", readFixture(t, "stack_source_update.json"), updated)
 }
 
 // The bodies and answers are those of POST /worker-pools and

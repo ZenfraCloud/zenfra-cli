@@ -133,12 +133,19 @@ zenfra stack list [--space-id <space-id>]
 zenfra stack get <stack-id>
 zenfra stack list-bundles <stack-id>
 zenfra stack create --name <name> --space-id <space-id> --engine <terraform|opentofu> --engine-version <version>
-                    --git-repository <https-url> [--git-branch <branch>] [--git-path <dir>]
-                    [--slug <slug>] [--worker-pool-id <pool-id>]
+                    (--git-repository <https-url> |
+                     --vcs-provider <provider> --vcs-integration-id <id> --vcs-repository-id <id>)
+                    [--git-branch <branch>] [--git-path <dir>] [--slug <slug>] [--worker-pool-id <pool-id>]
 zenfra stack update <stack-id> [--name <name>] [--worker-pool-id <pool-id>]
+                    [--git-repository <https-url> |
+                     --vcs-provider <provider> --vcs-integration-id <id> --vcs-repository-id <id>]
+                    [--git-branch <branch>] [--git-path <dir>]
 zenfra stack delete <stack-id> [--yes]
 zenfra stack attach-bundle <stack-id> --bundle-id <bundle-id>
 zenfra stack detach-bundle <stack-id> --bundle-id <bundle-id>
+
+# VCS integrations (the repository IDs for a stack source)
+zenfra vcs-integration list-repositories <integration-id>
 
 # Configuration bundles (edit the bundle content in the web app)
 zenfra bundle list
@@ -174,6 +181,14 @@ zenfra config get api_url
   as a worker takes it.
 - A stack created without `--worker-pool-id` has no worker pool. Public pool
   execution is turned on in the web app only.
+- A stack's source is a Git repository URL or a repository of a VCS
+  integration. `stack get` of a stack that uses the integration shows its
+  provider and integration ID; `vcs-integration list-repositories` shows the
+  repository IDs. `stack create` uses the branch `main` and the repository
+  root unless you give `--git-branch` and `--git-path`; `stack update` keeps
+  the branch and path you do not give. A `stack update` that changes only the
+  source needs an API key with at least the Write role; `stack create` and a
+  `stack update` with `--name` or `--worker-pool-id` need the Admin role.
 - `run approve` records your approval. When the run needs more approvals,
   the CLI shows "approval N of M recorded" and the run keeps waiting.
 - `space list`, `stack list`, `run list` and `bundle list` show only the first
@@ -192,8 +207,7 @@ zenfra config get api_url
   bundle `--type`, `--env` and `--file`, `bundle update --name` (a bundle
   cannot be renamed from the CLI; `bundle update` needs `--description`),
   `attach-bundle --priority`, stack
-  `--description` and the git flags of `stack update`, worker pool
-  `--description` and `--type`.
+  `--description`, worker pool `--description` and `--type`.
 
 ## Global Flags
 

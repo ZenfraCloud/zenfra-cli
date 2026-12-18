@@ -27,7 +27,7 @@ the `pass` of one more test. So:
 ## Variables
 
 The harness sets these names. They are a contract with the harness: do not
-rename them. A missing or empty value fails the suite before any CLI call.
+rename or remove one, and add a new one to the harness first. A missing or empty value fails the suite before any CLI call.
 
 | Variable | Value |
 |---|---|
@@ -43,6 +43,9 @@ rename them. A missing or empty value fails the suite before any CLI call.
 | `ZENFRA_CONTRACT_FINISHED_RUN_ID` | PROPOSED run on `STACK_ID`, FINISHED, with logs |
 | `ZENFRA_CONTRACT_QUORUM_RUN_ID` | TRACKED run that waits for two approvals; used up by `TestRunApproveQuorum` |
 | `ZENFRA_CONTRACT_PARKED_RUN_ID` | TRACKED run that waits for two approvals; used up by `TestRunCancelWaiting` |
+| `ZENFRA_CONTRACT_VCS_PROVIDER` | provider of `VCS_REPOSITORY_ID`, such as `gitlab` |
+| `ZENFRA_CONTRACT_VCS_INTEGRATION_ID` | active VCS integration of the organization, usable from `SPACE_ID` |
+| `ZENFRA_CONTRACT_VCS_REPOSITORY_ID` | enabled repository of `VCS_INTEGRATION_ID` that a stack in `SPACE_ID` can use |
 
 `make contract` also sets `ZENFRA_CLI_BIN`, the path of the binary it built.
 

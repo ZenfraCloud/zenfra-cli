@@ -112,10 +112,30 @@ type Stack struct {
 	raw             json.RawMessage // the API object, for -o json/yaml
 }
 
-// StackSource is the source of a stack; the CLI reads only raw_git.
+// StackSourceUpdate is the answer of PUT /stacks/{id}/source: the source and
+// the triggers after the write. It has no stack ID or name.
+type StackSourceUpdate struct {
+	Source   StackSource     `json:"source"`
+	Triggers StackTriggers   `json:"triggers"`
+	raw      json.RawMessage // the API object, for -o json/yaml
+}
+
+// StackTriggers are the events that start runs of a stack.
+type StackTriggers struct {
+	OnPush struct {
+		Enabled bool     `json:"enabled"`
+		Paths   []string `json:"paths,omitempty"`
+	} `json:"on_push"`
+	OnPullRequest struct {
+		Enabled bool `json:"enabled"`
+	} `json:"on_pull_request"`
+}
+
+// StackSource is the source of a stack: type raw_git or vcs, with that arm set.
 type StackSource struct {
 	Type   string             `json:"type"`
 	RawGit *StackSourceRawGit `json:"raw_git,omitempty"`
+	VCS    *StackSourceVCS    `json:"vcs,omitempty"`
 }
 
 // StackSourceRawGit is a raw git source: a repository URL and a ref.
@@ -125,7 +145,17 @@ type StackSourceRawGit struct {
 	Path string         `json:"path,omitempty"`
 }
 
-// StackSourceRef is the ref of a raw git source; type is "branch".
+// StackSourceVCS is a source through a VCS integration: a repository of
+// that integration and a ref. The server checks that they match.
+type StackSourceVCS struct {
+	Provider      string         `json:"provider"`
+	IntegrationID string         `json:"integration_id"`
+	RepositoryID  string         `json:"repository_id"`
+	Ref           StackSourceRef `json:"ref"`
+	Path          string         `json:"path,omitempty"`
+}
+
+// StackSourceRef is the ref of a source; type is "branch".
 type StackSourceRef struct {
 	Type string `json:"type"`
 	Name string `json:"name"`
@@ -185,6 +215,23 @@ type WorkerPool struct {
 	raw                json.RawMessage // the API object, for -o json/yaml
 }
 
+// VCSRepository is one repository of a VCS integration, as GET
+// /vcs/integrations/{id}/repos returns it. Its ID is what a vcs source needs.
+type VCSRepository struct {
+	ID            string          `json:"id"`
+	IntegrationID string          `json:"integration_id"`
+	Provider      string          `json:"provider"`
+	ProviderRepo  VCSProviderRepo `json:"provider_repo"`
+	Enabled       bool            `json:"enabled"`
+	raw           json.RawMessage // the API object, for -o json/yaml
+}
+
+// VCSProviderRepo is the repository as the provider names it.
+type VCSProviderRepo struct {
+	FullName      string `json:"full_name"`
+	DefaultBranch string `json:"default_branch"`
+}
+
 // Request types for CRUD operations
 
 // CreateSpaceRequest is the body of POST /spaces without inherit_bundles.
@@ -218,9 +265,10 @@ type CreateStackRequest struct {
 // unchanged. The server ignores worker_pool_id on a stack that uses the
 // public pool unless allow_public_pool is false in the same request.
 type UpdateStackRequest struct {
-	Name            *string `json:"name,omitempty"`
-	WorkerPoolID    *string `json:"worker_pool_id,omitempty"`
-	AllowPublicPool *bool   `json:"allow_public_pool,omitempty"`
+	Name            *string      `json:"name,omitempty"`
+	WorkerPoolID    *string      `json:"worker_pool_id,omitempty"`
+	AllowPublicPool *bool        `json:"allow_public_pool,omitempty"`
+	Source          *StackSource `json:"source,omitempty"` // replaces the whole source
 }
 
 // CreateBundleRequest is the body of POST /bundles without labels, space_id

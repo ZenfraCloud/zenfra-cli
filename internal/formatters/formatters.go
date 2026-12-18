@@ -88,12 +88,16 @@ func printTable(data interface{}) error {
 		printStacksTable(v)
 	case *types.Stack:
 		printStackDetails(v)
+	case *types.StackSourceUpdate:
+		printStackSourceUpdate(v)
 	case []types.Bundle:
 		printBundlesTable(v)
 	case *types.Bundle:
 		printBundleDetails(v)
 	case []types.StackBundle:
 		printStackBundlesTable(v)
+	case []types.VCSRepository:
+		printVCSRepositoriesTable(v)
 	case []types.Run:
 		printRunsTable(v)
 	case *types.Run:
@@ -146,12 +150,37 @@ func printSpaceDetails(space *types.Space) {
 	fmt.Printf("Updated At: %s\n", space.UpdatedAt.Format(timeFormat))
 }
 
-// stackSource is the repository URL of a raw git source, else the source type.
-func stackSource(stack *types.Stack) string {
-	if stack.Source.RawGit != nil {
-		return stack.Source.RawGit.URL
+// stackSource is the repository URL of a raw git source, the provider and
+// repository ID of a vcs source (the stack has no repository name), else the
+// source type.
+func stackSource(src types.StackSource) string {
+	switch {
+	case src.RawGit != nil:
+		return src.RawGit.URL
+	case src.VCS != nil:
+		return src.VCS.Provider + " " + src.VCS.RepositoryID
 	}
-	return stack.Source.Type
+	return src.Type
+}
+
+func printSourceDetails(src types.StackSource) {
+	fmt.Printf("Source: %s\n", stackSource(src))
+	if raw := src.RawGit; raw != nil {
+		fmt.Printf("Branch: %s\n", raw.Ref.Name)
+		fmt.Printf("Path: %s\n", raw.Path)
+	}
+	if vcs := src.VCS; vcs != nil {
+		fmt.Printf("Integration ID: %s\n", vcs.IntegrationID)
+		fmt.Printf("Repository ID: %s\n", vcs.RepositoryID)
+		fmt.Printf("Branch: %s\n", vcs.Ref.Name)
+		fmt.Printf("Path: %s\n", vcs.Path)
+	}
+}
+
+func printStackSourceUpdate(u *types.StackSourceUpdate) {
+	printSourceDetails(u.Source)
+	fmt.Printf("Runs on Push: %t\n", u.Triggers.OnPush.Enabled)
+	fmt.Printf("Pull Request Plans: %t\n", u.Triggers.OnPullRequest.Enabled)
 }
 
 func printStacksTable(stacks []types.Stack) {
@@ -160,7 +189,7 @@ func printStacksTable(stacks []types.Stack) {
 	for i := range stacks {
 		stack := &stacks[i]
 		_ = table.Append([]string{stack.ID, stack.Name, stack.SpaceID, stack.IAC.Engine + " " + stack.IAC.Version,
-			stackSource(stack), stack.CreatedAt.Format(timeFormat)})
+			stackSource(stack.Source), stack.CreatedAt.Format(timeFormat)})
 	}
 	_ = table.Render()
 }
@@ -177,11 +206,7 @@ func printStackDetails(stack *types.Stack) {
 	fmt.Printf("Worker Pool: %s\n", pool)
 	fmt.Printf("Public Pool Allowed: %t\n", stack.AllowPublicPool)
 	fmt.Printf("IaC: %s %s\n", stack.IAC.Engine, stack.IAC.Version)
-	fmt.Printf("Source: %s\n", stackSource(stack))
-	if raw := stack.Source.RawGit; raw != nil {
-		fmt.Printf("Branch: %s\n", raw.Ref.Name)
-		fmt.Printf("Path: %s\n", raw.Path)
-	}
+	printSourceDetails(stack.Source)
 	fmt.Printf("Created At: %s\n", stack.CreatedAt.Format(timeFormat))
 	fmt.Printf("Updated At: %s\n", stack.UpdatedAt.Format(timeFormat))
 }
@@ -265,6 +290,16 @@ func printStackBundlesTable(rows []types.StackBundle) {
 			attached = row.AttachedAt.Format(timeFormat)
 		}
 		_ = table.Append([]string{row.ID, row.BundleID, row.BundleSlug, row.Source, priorityCell(row.Priority), attached})
+	}
+	_ = table.Render()
+}
+
+func printVCSRepositoriesTable(repos []types.VCSRepository) {
+	table := tablewriter.NewWriter(os.Stdout)
+	table.Header("ID", "Full Name", "Provider", "Enabled", "Default Branch")
+	for _, repo := range repos {
+		_ = table.Append([]string{repo.ID, repo.ProviderRepo.FullName, repo.Provider, fmt.Sprint(repo.Enabled),
+			repo.ProviderRepo.DefaultBranch})
 	}
 	_ = table.Render()
 }
