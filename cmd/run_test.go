@@ -204,3 +204,16 @@ func TestRunHasNoCommandsWithoutAPI(t *testing.T) {
 		}
 	}
 }
+
+// The worker does nothing for a TASK run yet, so the help must not promise a command.
+func TestRunCreateHelpSaysTaskIsReserved(t *testing.T) {
+	help := runCreateCmd.Long + runCreateCmd.Flags().Lookup("type").Usage
+	if strings.Contains(help, "run a command") {
+		t.Errorf("help promises that TASK runs a command:\n%s", help)
+	}
+	for _, want := range []string{"TASK      reserved: a TASK run does nothing yet", "TASK (reserved)"} {
+		if !strings.Contains(help, want) {
+			t.Errorf("help does not contain %q:\n%s", want, help)
+		}
+	}
+}

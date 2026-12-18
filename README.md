@@ -168,6 +168,7 @@ zenfra config get api_url
 ```
 
 - Run types: `TRACKED`, `PROPOSED` (alias `PLAN`), `DESTROY` and `TASK`.
+  `TASK` is reserved: a `TASK` run does nothing yet.
   `run create --type DESTROY` submits a destroy run with no confirmation
   prompt. By default a destroy run needs no approval, so it can run as soon
   as a worker takes it.

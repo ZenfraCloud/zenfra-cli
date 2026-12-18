@@ -64,7 +64,7 @@ Run types:
   TRACKED   plan, wait for approval, then apply
   PROPOSED  plan only (PLAN is an alias)
   DESTROY   destroy the stack's resources
-  TASK      run a command in the stack's workspace`,
+  TASK      reserved: a TASK run does nothing yet`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		stackID, _ := cmd.Flags().GetString("stack-id")
 		runType, _ := cmd.Flags().GetString("type")
@@ -226,7 +226,7 @@ func init() {
 
 	// Create command flags
 	runCreateCmd.Flags().String("stack-id", "", "Stack ID to create run for (required)")
-	runCreateCmd.Flags().StringP("type", "t", "", "Type of run: TRACKED, PROPOSED (alias PLAN), DESTROY or TASK (required)")
+	runCreateCmd.Flags().StringP("type", "t", "", "Type of run: TRACKED, PROPOSED (alias PLAN), DESTROY or TASK (reserved) (required)")
 	runCreateCmd.Flags().StringArrayP("variable", "v", nil, "Runtime variable KEY=VALUE; repeat for more")
 	_ = runCreateCmd.MarkFlagRequired("stack-id")
 	_ = runCreateCmd.MarkFlagRequired("type")
