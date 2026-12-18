@@ -142,3 +142,61 @@ func TestStackCreateRefusesBlankRequired(t *testing.T) {
 		}
 	}
 }
+
+// vcsFlags are the three flags of a vcs source, with synthetic IDs.
+var vcsFlags = []string{"--vcs-provider", "gitlab",
+	"--vcs-integration-id", "65f0c0ffee0000000000a101", "--vcs-repository-id", "65f0c0ffee0000000000a201"}
+
+func TestStackCreateVCS(t *testing.T) {
+	api := writeAPI(t, fixture(t, "stack_vcs.json"))
+	args := append([]string{"stack", "create", "--name", "network-vcs", "--space-id", "c1",
+		"--engine", "terraform", "--engine-version", "1.9.0", "--git-path", "infra"}, vcsFlags...)
+	if _, _, err := runCLI(t, args...); err != nil {
+		t.Fatal(err)
+	}
+	oneRequest(t, api, "POST", "/api/v1/stacks", map[string]any{
+		"space_id": "c1", "name": "network-vcs",
+		"iac": map[string]any{"engine": "terraform", "version": "1.9.0"},
+		"source": map[string]any{"type": "vcs", "vcs": map[string]any{
+			"provider": "gitlab", "integration_id": "65f0c0ffee0000000000a101",
+			"repository_id": "65f0c0ffee0000000000a201", "path": "infra",
+			"ref": map[string]any{"type": "branch", "name": "main"},
+		}},
+	})
+}
+
+// The source flags are checked before any request: one source, and the
+// three vcs flags together.
+func TestStackCreateSourceFlagRules(t *testing.T) {
+	base := []string{"stack", "create", "--name", "n", "--space-id", "c1", "--engine", "terraform", "--engine-version", "1.9.0"}
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no source", nil, "[git-repository vcs-repository-id]"},
+		{"both sources", append([]string{"--git-repository", "https://git.example.test/r.git"}, vcsFlags...), "none of the others can be"},
+		{"vcs flags incomplete", vcsFlags[:4], "missing [vcs-repository-id]"},
+		{"git and one vcs flag", []string{"--git-repository", "https://git.example.test/r.git", "--vcs-provider", "gitlab"}, "must all be set"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			api := writeAPI(t, fixture(t, "stack_vcs.json"))
+			_, _, err := runCLI(t, append(append([]string{}, base...), c.args...)...)
+			noRequest(t, api, err, c.want)
+		})
+	}
+}
+
+// A vcs flag given as "" or spaces is a usage error, not a request.
+func TestStackCreateRefusesBlankVCS(t *testing.T) {
+	for i := 0; i < len(vcsFlags); i += 2 {
+		for _, value := range []string{"", "  "} {
+			flags := append([]string{}, vcsFlags...)
+			flags[i+1] = value
+			api := writeAPI(t, fixture(t, "stack_vcs.json"))
+			_, _, err := runCLI(t, append([]string{"stack", "create", "--name", "n", "--space-id", "c1",
+				"--engine", "terraform", "--engine-version", "1.9.0"}, flags...)...)
+			noRequest(t, api, err, strings.TrimPrefix(vcsFlags[i], "--")+" is required")
+		}
+	}
+}
