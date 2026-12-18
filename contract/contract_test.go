@@ -473,6 +473,32 @@ func TestStackVCSSource(t *testing.T) {
 	equal(t, "update to vcs: Branch", field(t, out, "Branch"), "main")
 	equal(t, "update to vcs: Path", field(t, out, "Path"), "")
 
+	// Key B has the role write. A source-only change takes the source route
+	// (Write); a change with --name takes the general update (Admin).
+	b := c.as(seed.approverToken)
+	out, stderr := b.ok("stack", "update", id, "--git-path", "infra")
+	contains(t, "source-only update with a write key", stderr, "Source of stack '"+id+"' updated")
+	equal(t, "source-only update with a write key: Path", field(t, out, "Path"), "infra")
+	out, _ = c.ok("stack", "get", id)
+	equal(t, "after the write key's update: Source", field(t, out, "Source"), source)
+	equal(t, "after the write key's update: Path", field(t, out, "Path"), "infra")
+
+	renamed := "cli-vcs-renamed-" + unique
+	stderr = b.fails("stack", "update", id, "--name", renamed)
+	contains(t, "rename with a write key", stderr, "at least the Admin role")
+	stderr = b.fails("stack", "update", id, "--name", renamed, "--git-path", "modules")
+	contains(t, "rename and source with a write key", stderr, "at least the Admin role")
+	out, _ = c.ok("stack", "get", id)
+	equal(t, "after the refusals: Name", field(t, out, "Name"), "cli-vcs-"+unique)
+	equal(t, "after the refusals: Path", field(t, out, "Path"), "infra")
+
+	// The same change with the admin key.
+	c.ok("stack", "update", id, "--name", renamed, "--git-path", "modules")
+	out, _ = c.ok("stack", "get", id)
+	equal(t, "rename and source with the admin key: Name", field(t, out, "Name"), renamed)
+	equal(t, "rename and source with the admin key: Path", field(t, out, "Path"), "modules")
+	equal(t, "rename and source with the admin key: Source", field(t, out, "Source"), source)
+
 	c.ok("stack", "delete", id, "--yes")
 	c.fails("stack", "get", id)
 }
