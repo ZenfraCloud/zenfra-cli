@@ -246,9 +246,10 @@ type CreateStackRequest struct {
 // unchanged. The server ignores worker_pool_id on a stack that uses the
 // public pool unless allow_public_pool is false in the same request.
 type UpdateStackRequest struct {
-	Name            *string `json:"name,omitempty"`
-	WorkerPoolID    *string `json:"worker_pool_id,omitempty"`
-	AllowPublicPool *bool   `json:"allow_public_pool,omitempty"`
+	Name            *string      `json:"name,omitempty"`
+	WorkerPoolID    *string      `json:"worker_pool_id,omitempty"`
+	AllowPublicPool *bool        `json:"allow_public_pool,omitempty"`
+	Source          *StackSource `json:"source,omitempty"` // replaces the whole source
 }
 
 // CreateBundleRequest is the body of POST /bundles without labels, space_id
