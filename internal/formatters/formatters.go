@@ -94,6 +94,8 @@ func printTable(data interface{}) error {
 		printBundleDetails(v)
 	case []types.StackBundle:
 		printStackBundlesTable(v)
+	case []types.VCSRepository:
+		printVCSRepositoriesTable(v)
 	case []types.Run:
 		printRunsTable(v)
 	case *types.Run:
@@ -276,6 +278,16 @@ func printStackBundlesTable(rows []types.StackBundle) {
 			attached = row.AttachedAt.Format(timeFormat)
 		}
 		_ = table.Append([]string{row.ID, row.BundleID, row.BundleSlug, row.Source, priorityCell(row.Priority), attached})
+	}
+	_ = table.Render()
+}
+
+func printVCSRepositoriesTable(repos []types.VCSRepository) {
+	table := tablewriter.NewWriter(os.Stdout)
+	table.Header("ID", "Full Name", "Provider", "Enabled", "Default Branch")
+	for _, repo := range repos {
+		_ = table.Append([]string{repo.ID, repo.ProviderRepo.FullName, repo.Provider, fmt.Sprint(repo.Enabled),
+			repo.ProviderRepo.DefaultBranch})
 	}
 	_ = table.Render()
 }

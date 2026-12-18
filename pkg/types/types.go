@@ -196,6 +196,23 @@ type WorkerPool struct {
 	raw                json.RawMessage // the API object, for -o json/yaml
 }
 
+// VCSRepository is one repository of a VCS integration, as GET
+// /vcs/integrations/{id}/repos returns it. Its ID is what a vcs source needs.
+type VCSRepository struct {
+	ID            string          `json:"id"`
+	IntegrationID string          `json:"integration_id"`
+	Provider      string          `json:"provider"`
+	ProviderRepo  VCSProviderRepo `json:"provider_repo"`
+	Enabled       bool            `json:"enabled"`
+	raw           json.RawMessage // the API object, for -o json/yaml
+}
+
+// VCSProviderRepo is the repository as the provider names it.
+type VCSProviderRepo struct {
+	FullName      string `json:"full_name"`
+	DefaultBranch string `json:"default_branch"`
+}
+
 // Request types for CRUD operations
 
 // CreateSpaceRequest is the body of POST /spaces without inherit_bundles.

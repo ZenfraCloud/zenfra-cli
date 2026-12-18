@@ -111,8 +111,9 @@ var stackCreateCmd = &cobra.Command{
 	Long: `Create a new stack in a space. Its source is either a Git repository URL
 (--git-repository) or a repository of a VCS integration (--vcs-provider,
 --vcs-integration-id and --vcs-repository-id together). 'zenfra stack get'
-of a stack that uses the integration shows these three values.
-The server checks the engine, the version and the source.`,
+of a stack that uses the integration shows its provider and integration ID;
+'zenfra vcs-integration list-repositories <integration-id>' shows the
+repository IDs. The server checks the engine, the version and the source.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		flag := func(name string) string { return flagValue(cmd, name) }
 		// The flag groups decide the source by presence; a flag given as ""

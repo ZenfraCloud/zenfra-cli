@@ -414,3 +414,24 @@ func TestPrintStackRawGitSource(t *testing.T) {
 		t.Errorf("a raw git stack shows a vcs line:\n%s", detail)
 	}
 }
+
+// Each repository row shows the ID a vcs source needs, the name to find it by,
+// the provider and whether a stack can use it.
+func TestPrintVCSRepositoriesTable(t *testing.T) {
+	viper.Set("output", "table")
+	defer viper.Reset()
+	var list struct {
+		Repositories []types.VCSRepository `json:"repositories"`
+	}
+	loadFixture(t, "vcs_repositories_list.json", &list)
+	output := captureOutput(func() {
+		if err := PrintOutput(list.Repositories); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, want := range []string{"FULL NAME", "DEFAULT BRANCH", "65f0c0ffee0000000000a201", "platform/network", "gitlab", "true", "master", "false"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("output does not contain %q:\n%s", want, output)
+		}
+	}
+}

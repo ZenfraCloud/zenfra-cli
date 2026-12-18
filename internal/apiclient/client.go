@@ -436,6 +436,16 @@ func (c *Client) DeleteSpace(id string) error {
 	return err
 }
 
+// ListVCSRepositories returns all repositories of a VCS integration; the API
+// does not page this list.
+func (c *Client) ListVCSRepositories(integrationID string) ([]types.VCSRepository, error) {
+	data, err := c.DoRequest("GET", fmt.Sprintf("/api/v1/vcs/integrations/%s/repos", integrationID), nil)
+	if err != nil {
+		return nil, err
+	}
+	return decodeList[types.VCSRepository](data, "repositories")
+}
+
 // CRUD operations for Stacks
 
 func (c *Client) CreateStack(req *types.CreateStackRequest) (*types.Stack, error) {

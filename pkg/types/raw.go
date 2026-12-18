@@ -61,6 +61,15 @@ func (s StackBundle) MarshalJSON() ([]byte, error) {
 	return encodeKept(s.raw, plain(s))
 }
 
+func (r *VCSRepository) UnmarshalJSON(b []byte) error {
+	type plain VCSRepository
+	return decodeKeeping(b, (*plain)(r), &r.raw)
+}
+func (r VCSRepository) MarshalJSON() ([]byte, error) {
+	type plain VCSRepository
+	return encodeKept(r.raw, plain(r))
+}
+
 func (p *WorkerPool) UnmarshalJSON(b []byte) error {
 	type plain WorkerPool
 	return decodeKeeping(b, (*plain)(p), &p.raw)
