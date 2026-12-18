@@ -27,7 +27,8 @@ import (
 // contract with the harness: do not rename them.
 var seed struct {
 	endpoint, adminToken, adminEmail, approverToken, orgID, spaceID, poolID,
-	stackID, autoBundleID, finishedRunID, quorumRunID, parkedRunID string
+	stackID, autoBundleID, finishedRunID, quorumRunID, parkedRunID,
+	vcsProvider, vcsIntegrationID, vcsRepositoryID string
 }
 
 // bin is the binary that make contract built with the release flags.
@@ -50,6 +51,10 @@ func TestMain(m *testing.M) {
 		"ZENFRA_CONTRACT_FINISHED_RUN_ID": &seed.finishedRunID,
 		"ZENFRA_CONTRACT_QUORUM_RUN_ID":   &seed.quorumRunID,
 		"ZENFRA_CONTRACT_PARKED_RUN_ID":   &seed.parkedRunID,
+
+		"ZENFRA_CONTRACT_VCS_PROVIDER":       &seed.vcsProvider,
+		"ZENFRA_CONTRACT_VCS_INTEGRATION_ID": &seed.vcsIntegrationID,
+		"ZENFRA_CONTRACT_VCS_REPOSITORY_ID":  &seed.vcsRepositoryID,
 	}
 	var missing []string
 	for name, value := range values {
@@ -433,6 +438,48 @@ func TestStackWrites(t *testing.T) {
 	c.ok("stack", "delete", pooled, "--yes")
 	c.fails("stack", "get", pooled)
 	c.ok("bundle", "delete", bundleID, "--yes") // the API refuses to delete an attached bundle
+}
+
+// A stack with a vcs source: create, the reads in table mode, a partial
+// update to a Git URL that keeps branch and path, and a complete update back.
+func TestStackVCSSource(t *testing.T) {
+	c := newCLI(t)
+	source := seed.vcsProvider + " " + seed.vcsRepositoryID
+	id := str(t, c.jsonObj("stack", "create", "--name", "cli-vcs-"+unique, "--space-id", seed.spaceID,
+		"--engine", "terraform", "--engine-version", tfVersion, "--vcs-provider", seed.vcsProvider,
+		"--vcs-integration-id", seed.vcsIntegrationID, "--vcs-repository-id", seed.vcsRepositoryID,
+		"--git-path", "infra"), "id")
+	out, _ := c.ok("stack", "get", id)
+	equal(t, "stack get Source", field(t, out, "Source"), source)
+	equal(t, "stack get Integration ID", field(t, out, "Integration ID"), seed.vcsIntegrationID)
+	equal(t, "stack get Repository ID", field(t, out, "Repository ID"), seed.vcsRepositoryID)
+	equal(t, "stack get Branch", field(t, out, "Branch"), "main")
+	equal(t, "stack get Path", field(t, out, "Path"), "infra")
+	out, _ = c.ok("stack", "list", "--space-id", seed.spaceID)
+	equal(t, "stack list Source", cell(t, out, id, "Source"), source)
+
+	// Partial: the CLI reads the stack and keeps its branch and path.
+	c.ok("stack", "update", id, "--git-repository", gitURL)
+	out, _ = c.ok("stack", "get", id)
+	equal(t, "update to a Git URL: Source", field(t, out, "Source"), gitURL)
+	equal(t, "update to a Git URL: Branch", field(t, out, "Branch"), "main")
+	equal(t, "update to a Git URL: Path", field(t, out, "Path"), "infra")
+
+	// Complete: no read; --git-path "" is the repository root.
+	c.ok("stack", "update", id, "--vcs-provider", seed.vcsProvider, "--vcs-integration-id", seed.vcsIntegrationID,
+		"--vcs-repository-id", seed.vcsRepositoryID, "--git-branch", "main", "--git-path", "")
+	out, _ = c.ok("stack", "get", id)
+	equal(t, "update to vcs: Source", field(t, out, "Source"), source)
+	equal(t, "update to vcs: Path", field(t, out, "Path"), "")
+
+	c.ok("stack", "delete", id, "--yes")
+	c.fails("stack", "get", id)
+}
+
+func TestVCSIntegrationReads(t *testing.T) {
+	out, _ := newCLI(t).ok("vcs-integration", "list-repositories", seed.vcsIntegrationID)
+	equal(t, "list-repositories Provider", cell(t, out, seed.vcsRepositoryID, "Provider"), seed.vcsProvider)
+	equal(t, "list-repositories Enabled", cell(t, out, seed.vcsRepositoryID, "Enabled"), "true")
 }
 
 func TestWorkerPoolWrites(t *testing.T) {
