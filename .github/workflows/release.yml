@@ -23,6 +23,15 @@ jobs:
     permissions:
       contents: write
     steps:
+    # The tag check makes the tag safe for the sed command in the release
+    # notes step.
+    - name: Check the tag name
+      run: |
+        if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          echo "::error::The tag must be vMAJOR.MINOR.PATCH, with an optional pre-release part such as -rc.1."
+          exit 1
+        fi
+
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -74,51 +83,27 @@ jobs:
         cd dist
         sha256sum -- * > checksums.txt
 
-    # The notes are a fixed text and GitHub's generated notes, never raw
-    # commit messages.
+    # The notes are the README install section, with the links of this
+    # release in place of the latest release, and GitHub's generated notes;
+    # never raw commit messages.
+    - name: Write release notes
+      run: |
+        {
+          printf '## Installation\n\n'
+          sed -n '/<!-- install:start -->/,/<!-- install:end -->/p' README.md |
+            sed "s#releases/latest/download/#releases/download/${GITHUB_REF_NAME}/#g"
+        } > release-notes.md
+        grep -qF "releases/download/${GITHUB_REF_NAME}/zenfra-linux-amd64" release-notes.md
+
+    # A tag with a pre-release part (v0.1.0-rc.1) makes a pre-release, so
+    # releases/latest stays on the last full release.
     - name: Create Release
       uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
       with:
         tag_name: ${{ github.ref_name }}
         name: Release ${{ github.ref_name }}
         generate_release_notes: true
-        body: |
-          ## Installation
-          
-          ### Linux (AMD64)
-          ```bash
-          curl -L -o zenfra https://github.com/ZenfraCloud/zenfra-cli/releases/download/${{ github.ref_name }}/zenfra-linux-amd64
-          chmod +x zenfra
-          sudo mv zenfra /usr/local/bin/
-          ```
-          
-          ### Linux (ARM64)
-          ```bash
-          curl -L -o zenfra https://github.com/ZenfraCloud/zenfra-cli/releases/download/${{ github.ref_name }}/zenfra-linux-arm64
-          chmod +x zenfra
-          sudo mv zenfra /usr/local/bin/
-          ```
-          
-          ### macOS (Intel)
-          ```bash
-          curl -L -o zenfra https://github.com/ZenfraCloud/zenfra-cli/releases/download/${{ github.ref_name }}/zenfra-darwin-amd64
-          chmod +x zenfra
-          sudo mv zenfra /usr/local/bin/
-          ```
-          
-          ### macOS (Apple Silicon)
-          ```bash
-          curl -L -o zenfra https://github.com/ZenfraCloud/zenfra-cli/releases/download/${{ github.ref_name }}/zenfra-darwin-arm64
-          chmod +x zenfra
-          sudo mv zenfra /usr/local/bin/
-          ```
-          
-          ### Windows
-          Download the `zenfra-windows-amd64.exe` file and add it to your PATH.
-          
-          ## Verification
-          
-          You can verify the integrity of the downloaded files using the checksums provided in `checksums.txt`.
+        body_path: release-notes.md
         files: |
           dist/zenfra-linux-amd64
           dist/zenfra-linux-arm64
@@ -128,4 +113,4 @@ jobs:
           dist/checksums.txt
         fail_on_unmatched_files: true
         draft: false
-        prerelease: false
+        prerelease: ${{ contains(github.ref_name, '-') }}
