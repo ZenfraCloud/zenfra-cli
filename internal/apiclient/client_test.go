@@ -1307,3 +1307,25 @@ func TestEndpointPathJoin(t *testing.T) {
 	}
 	viper.Reset()
 }
+
+// No state_management block is the legacy answer: managed. A present block
+// gives its mode as it is, so {} or an unknown mode never reads as managed.
+// The re-encoded stack is still the API object, with or without the block.
+func TestStackStateMode(t *testing.T) {
+	cases := []struct{ name, body, want string }{
+		{"no block", readFixture(t, "stack.json"), "managed"},
+		{"external", readFixture(t, "stack_external.json"), "external"},
+		{"empty block", `{"id":"d1","state_management":{},"extra":1}`, ""},
+		{"unknown mode", `{"id":"d1","state_management":{"mode":"hybrid"}}`, "hybrid"},
+	}
+	for _, c := range cases {
+		var s types.Stack
+		if err := json.Unmarshal([]byte(c.body), &s); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := s.StateMode(); got != c.want {
+			t.Errorf("%s: StateMode() = %q, want %q", c.name, got, c.want)
+		}
+		sameJSON(t, c.name, c.body, s)
+	}
+}
