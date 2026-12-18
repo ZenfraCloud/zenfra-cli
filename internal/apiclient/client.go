@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -164,10 +165,35 @@ func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, 
 		if resp.StatusCode == http.StatusUnauthorized {
 			return nil, fmt.Errorf("API error (401): %s. Run 'zenfra login'", msg)
 		}
+		if resp.StatusCode == http.StatusForbidden {
+			msg += neededRoleHint(responseBody, resp.Header.Get("WWW-Authenticate"))
+		}
 		return nil, fmt.Errorf("API error (%d): %s", resp.StatusCode, msg)
 	}
 
 	return responseBody, nil
+}
+
+// roleScope reads the needed role from the scope of a 403 challenge.
+var roleScope = regexp.MustCompile(`scope="role:(read|write|admin)"`)
+
+// neededRoleHint names the key role a 403 insufficient_role asks for. Only a
+// known role is named: the header is server-controlled and never echoed.
+func neededRoleHint(body []byte, challenge string) string {
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &e) != nil || e.Error != "insufficient_role" {
+		return ""
+	}
+	m := roleScope.FindStringSubmatch(challenge)
+	if m == nil {
+		return ""
+	}
+	role := strings.ToUpper(m[1][:1]) + m[1][1:]
+	return fmt.Sprintf(". This command needs an API key with at least the %s role. "+
+		"The role of an API key is set when the key is created, and a key never has more than "+
+		"the role of the user who created it", role)
 }
 
 // decodeList reads the array under key of a list response. A response without

@@ -455,6 +455,7 @@ func TestWorkerPoolWrites(t *testing.T) {
 	// Key B has the role write; creating a pool needs admin.
 	stderr := c.as(seed.approverToken).fails("worker-pool", "create", "--name", name+"-denied")
 	contains(t, "worker-pool create with a write key", stderr, "insufficient permissions")
+	contains(t, "worker-pool create with a write key", stderr, "at least the Admin role")
 }
 
 // A pool without a worker keeps the run QUEUED, so the cancel is immediate.
