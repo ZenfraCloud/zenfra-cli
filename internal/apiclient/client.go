@@ -174,8 +174,9 @@ func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, 
 	return responseBody, nil
 }
 
-// roleScope reads the needed role from the scope of a 403 challenge.
-var roleScope = regexp.MustCompile(`scope="role:(read|write|admin)"`)
+// roleScope reads the needed role from the scope parameter of a 403
+// challenge; the boundary keeps a parameter such as x-scope from matching.
+var roleScope = regexp.MustCompile(`(?:^|[\s,])scope="role:(read|write|admin)"`)
 
 // neededRoleHint names the key role a 403 insufficient_role asks for. Only a
 // known role is named: the header is server-controlled and never echoed.
