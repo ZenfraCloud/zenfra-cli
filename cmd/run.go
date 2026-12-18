@@ -33,7 +33,11 @@ var runListCmd = &cobra.Command{
 			return err
 		}
 
-		return formatters.PrintOutput(runs)
+		if err := formatters.PrintOutput(runs); err != nil {
+			return err
+		}
+		noteFullPage(cmd, len(runs), 20, "runs")
+		return nil
 	},
 }
 

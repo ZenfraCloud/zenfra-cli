@@ -178,7 +178,8 @@ zenfra config get api_url
   the CLI shows "approval N of M recorded" and the run keeps waiting.
 - `space list`, `stack list`, `run list` and `bundle list` show only the first
   page that the API returns: at most 100 spaces or stacks, 20 runs or 50
-  bundles. There are no paging flags yet.
+  bundles. There are no paging flags yet. When a list is that long, a note on
+  stderr says that it can be incomplete.
 - `worker-pool create` prints the pool's API key once, on stdout. Store it
   then: the API does not show it again.
 

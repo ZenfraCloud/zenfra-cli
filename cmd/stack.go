@@ -32,7 +32,11 @@ var stackListCmd = &cobra.Command{
 			return err
 		}
 
-		return formatters.PrintOutput(stacks)
+		if err := formatters.PrintOutput(stacks); err != nil {
+			return err
+		}
+		noteFullPage(cmd, len(stacks), 100, "stacks")
+		return nil
 	},
 }
 
