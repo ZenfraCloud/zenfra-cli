@@ -483,3 +483,45 @@ func TestPrintVCSRepositoriesTable(t *testing.T) {
 		}
 	}
 }
+
+// The details show the state mode after the IaC line; no block is managed.
+func TestPrintStackDetailsStateMode(t *testing.T) {
+	viper.Set("output", "table")
+	defer viper.Reset()
+	for fixture, want := range map[string]string{
+		"stack.json":          "\nIaC: opentofu 1.8.0\nState Mode: managed\n",
+		"stack_external.json": "\nIaC: opentofu 1.8.0\nState Mode: external\n",
+	} {
+		var stack types.Stack
+		loadFixture(t, fixture, &stack)
+		output := captureOutput(func() { _ = PrintOutput(&stack) })
+		if !strings.Contains(output, want) {
+			t.Errorf("%s: output does not contain %q:\n%s", fixture, want, output)
+		}
+	}
+}
+
+// -o json and -o yaml print the API object: no state_management block is
+// added to a legacy answer, and a present one is kept.
+func TestPrintStackStateModeJSONYAML(t *testing.T) {
+	defer viper.Reset()
+	for _, format := range []string{"json", "yaml"} {
+		viper.Set("output", format)
+		var legacy, external types.Stack
+		loadFixture(t, "stack.json", &legacy)
+		loadFixture(t, "stack_external.json", &external)
+		if out := captureOutput(func() { _ = PrintOutput(&legacy) }); strings.Contains(out, "state_management") {
+			t.Errorf("%s: legacy output has state_management:\n%s", format, out)
+		}
+		out := captureOutput(func() { _ = PrintOutput(&external) })
+		want := `"state_management": {
+    "mode": "external"
+  }`
+		if format == "yaml" {
+			want = "state_management:\n    mode: external\n"
+		}
+		if !strings.Contains(out, want) {
+			t.Errorf("%s: output does not contain %q:\n%s", format, want, out)
+		}
+	}
+}

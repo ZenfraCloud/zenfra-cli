@@ -206,6 +206,7 @@ func printStackDetails(stack *types.Stack) {
 	fmt.Printf("Worker Pool: %s\n", pool)
 	fmt.Printf("Public Pool Allowed: %t\n", stack.AllowPublicPool)
 	fmt.Printf("IaC: %s %s\n", stack.IAC.Engine, stack.IAC.Version)
+	fmt.Printf("State Mode: %s\n", stack.StateMode())
 	printSourceDetails(stack.Source)
 	fmt.Printf("Created At: %s\n", stack.CreatedAt.Format(timeFormat))
 	fmt.Printf("Updated At: %s\n", stack.UpdatedAt.Format(timeFormat))

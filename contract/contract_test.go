@@ -408,8 +408,14 @@ func TestStackWrites(t *testing.T) {
 	bundle := "cli-attach-" + unique
 	bundleID := str(t, c.jsonObj("bundle", "create", "--name", bundle, "--slug", bundle), "id")
 
-	unassigned := str(t, c.jsonObj("stack", "create", "--name", "cli-unassigned-"+unique, "--space-id", seed.spaceID,
-		"--engine", "terraform", "--engine-version", tfVersion, "--git-repository", gitURL), "id")
+	// stateMode is the state_management.mode of stack get -o json.
+	stateMode := func(id string) string {
+		sm, _ := c.jsonObj("stack", "get", id)["state_management"].(map[string]any)
+		return str(t, sm, "mode")
+	}
+
+	unassigned := str(t, c.jsonObj("stack", "create", "--state-mode", "managed", "--name", "cli-unassigned-"+unique,
+		"--space-id", seed.spaceID, "--engine", "terraform", "--engine-version", tfVersion, "--git-repository", gitURL), "id")
 	out, _ := c.ok("stack", "get", unassigned)
 	equal(t, "stack create without a pool: Worker Pool", field(t, out, "Worker Pool"), "")
 	equal(t, "stack create without a pool: Public Pool Allowed", field(t, out, "Public Pool Allowed"), "false")
@@ -417,12 +423,17 @@ func TestStackWrites(t *testing.T) {
 	c.ok("stack", "update", unassigned, "--worker-pool-id", seed.poolID)
 	out, _ = c.ok("stack", "get", unassigned)
 	contains(t, "stack update: Worker Pool", field(t, out, "Worker Pool"), seed.poolID)
+	equal(t, "stack create managed: State Mode", field(t, out, "State Mode"), "managed")
+	equal(t, "stack create managed: state_management.mode", stateMode(unassigned), "managed")
 
-	pooled := str(t, c.jsonObj("stack", "create", "--name", "cli-pooled-"+unique, "--space-id", seed.spaceID,
-		"--engine", "terraform", "--engine-version", tfVersion, "--git-repository", gitURL,
+	// pooled never runs, so the external mode needs no backend block in gitURL.
+	pooled := str(t, c.jsonObj("stack", "create", "--state-mode", "external", "--name", "cli-pooled-"+unique,
+		"--space-id", seed.spaceID, "--engine", "terraform", "--engine-version", tfVersion, "--git-repository", gitURL,
 		"--worker-pool-id", seed.poolID), "id")
 	out, _ = c.ok("stack", "get", pooled)
 	contains(t, "stack create with a pool: Worker Pool", field(t, out, "Worker Pool"), seed.poolID)
+	equal(t, "stack create external: State Mode", field(t, out, "State Mode"), "external")
+	equal(t, "stack create external: state_management.mode", stateMode(pooled), "external")
 
 	c.ok("stack", "attach-bundle", pooled, "--bundle-id", bundleID)
 	out, _ = c.ok("stack", "list-bundles", pooled)
@@ -445,7 +456,7 @@ func TestStackWrites(t *testing.T) {
 func TestStackVCSSource(t *testing.T) {
 	c := newCLI(t)
 	source := seed.vcsProvider + " " + seed.vcsRepositoryID
-	id := str(t, c.jsonObj("stack", "create", "--name", "cli-vcs-"+unique, "--space-id", seed.spaceID,
+	id := str(t, c.jsonObj("stack", "create", "--state-mode", "managed", "--name", "cli-vcs-"+unique, "--space-id", seed.spaceID,
 		"--engine", "terraform", "--engine-version", tfVersion, "--vcs-provider", seed.vcsProvider,
 		"--vcs-integration-id", seed.vcsIntegrationID, "--vcs-repository-id", seed.vcsRepositoryID,
 		"--git-path", "infra"), "id")
@@ -538,7 +549,7 @@ func TestRunCreateAndCancel(t *testing.T) {
 	created := c.jsonObj("worker-pool", "create", "--name", "cli-idle-"+unique)
 	pool, _ := created["pool"].(map[string]any)
 	poolID := str(t, pool, "id")
-	stackID := str(t, c.jsonObj("stack", "create", "--name", "cli-queued-"+unique, "--space-id", seed.spaceID,
+	stackID := str(t, c.jsonObj("stack", "create", "--state-mode", "managed", "--name", "cli-queued-"+unique, "--space-id", seed.spaceID,
 		"--engine", "terraform", "--engine-version", tfVersion, "--git-repository", gitURL,
 		"--worker-pool-id", poolID), "id")
 

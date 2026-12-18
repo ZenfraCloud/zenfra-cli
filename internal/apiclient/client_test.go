@@ -1204,11 +1204,13 @@ func TestCreateStackBody(t *testing.T) {
 		req  types.CreateStackRequest
 		want string
 	}{
-		{"minimal", types.CreateStackRequest{SpaceID: "c1", Name: "network", IAC: types.IACTool{Engine: "opentofu", Version: "1.8.0"}, Source: src},
-			`{"space_id":"c1","name":"network","iac":{"engine":"opentofu","version":"1.8.0"},
+		{"minimal", types.CreateStackRequest{SpaceID: "c1", Name: "network", IAC: types.IACTool{Engine: "opentofu", Version: "1.8.0"}, Source: src,
+			StateManagement: types.StackStateManagement{Mode: "managed"}},
+			`{"space_id":"c1","name":"network","state_management":{"mode":"managed"},"iac":{"engine":"opentofu","version":"1.8.0"},
 			  "source":{"type":"raw_git","raw_git":{"url":"https://git.example.test/infra.git","ref":{"type":"branch","name":"main"},"path":"network"}}}`},
-		{"slug and pool", types.CreateStackRequest{SpaceID: "c1", Name: "network", Slug: "net", WorkerPoolID: "e1", IAC: types.IACTool{Engine: "terraform", Version: "1.9.0"}, Source: src},
-			`{"space_id":"c1","name":"network","slug":"net","worker_pool_id":"e1","iac":{"engine":"terraform","version":"1.9.0"},
+		{"slug and pool", types.CreateStackRequest{SpaceID: "c1", Name: "network", Slug: "net", WorkerPoolID: "e1", IAC: types.IACTool{Engine: "terraform", Version: "1.9.0"}, Source: src,
+			StateManagement: types.StackStateManagement{Mode: "external"}},
+			`{"space_id":"c1","name":"network","slug":"net","worker_pool_id":"e1","state_management":{"mode":"external"},"iac":{"engine":"terraform","version":"1.9.0"},
 			  "source":{"type":"raw_git","raw_git":{"url":"https://git.example.test/infra.git","ref":{"type":"branch","name":"main"},"path":"network"}}}`},
 	}
 	for _, c := range cases {
@@ -1306,4 +1308,26 @@ func TestEndpointPathJoin(t *testing.T) {
 		}
 	}
 	viper.Reset()
+}
+
+// No state_management block is the legacy answer: managed. A present block
+// gives its mode as it is, so {} or an unknown mode never reads as managed.
+// The re-encoded stack is still the API object, with or without the block.
+func TestStackStateMode(t *testing.T) {
+	cases := []struct{ name, body, want string }{
+		{"no block", readFixture(t, "stack.json"), "managed"},
+		{"external", readFixture(t, "stack_external.json"), "external"},
+		{"empty block", `{"id":"d1","state_management":{},"extra":1}`, ""},
+		{"unknown mode", `{"id":"d1","state_management":{"mode":"hybrid"}}`, "hybrid"},
+	}
+	for _, c := range cases {
+		var s types.Stack
+		if err := json.Unmarshal([]byte(c.body), &s); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := s.StateMode(); got != c.want {
+			t.Errorf("%s: StateMode() = %q, want %q", c.name, got, c.want)
+		}
+		sameJSON(t, c.name, c.body, s)
+	}
 }

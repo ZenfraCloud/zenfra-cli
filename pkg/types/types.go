@@ -97,19 +97,37 @@ type Space struct {
 
 // Stack is a stack as the API returns it, with last_run and more.
 type Stack struct {
-	ID              string          `json:"id"`
-	OrganizationID  string          `json:"organization_id"`
-	SpaceID         string          `json:"space_id"`
-	Name            string          `json:"name"`
-	Slug            string          `json:"slug"`
-	WorkerPoolID    string          `json:"worker_pool_id,omitempty"`
-	WorkerPoolName  string          `json:"worker_pool_name,omitempty"`
-	AllowPublicPool bool            `json:"allow_public_pool"`
-	IAC             IACTool         `json:"iac"`
-	Source          StackSource     `json:"source"`
-	CreatedAt       time.Time       `json:"created_at"`
-	UpdatedAt       time.Time       `json:"updated_at"`
-	raw             json.RawMessage // the API object, for -o json/yaml
+	ID              string      `json:"id"`
+	OrganizationID  string      `json:"organization_id"`
+	SpaceID         string      `json:"space_id"`
+	Name            string      `json:"name"`
+	Slug            string      `json:"slug"`
+	WorkerPoolID    string      `json:"worker_pool_id,omitempty"`
+	WorkerPoolName  string      `json:"worker_pool_name,omitempty"`
+	AllowPublicPool bool        `json:"allow_public_pool"`
+	IAC             IACTool     `json:"iac"`
+	Source          StackSource `json:"source"`
+	// StateManagement is nil when the API sent no block; read it with StateMode.
+	StateManagement *StackStateManagement `json:"state_management,omitempty"`
+	CreatedAt       time.Time             `json:"created_at"`
+	UpdatedAt       time.Time             `json:"updated_at"`
+	raw             json.RawMessage       // the API object, for -o json/yaml
+}
+
+// StackStateManagement says who owns the Terraform state of a stack:
+// "managed" (Zenfra) or "external" (the stack's own backend block).
+type StackStateManagement struct {
+	Mode string `json:"mode"`
+}
+
+// StateMode is the state mode of the stack. No block is the legacy answer
+// and means "managed"; a present block gives its mode as it is, so an empty
+// or unknown mode never reads as "managed".
+func (s *Stack) StateMode() string {
+	if s.StateManagement == nil {
+		return "managed"
+	}
+	return s.StateManagement.Mode
 }
 
 // StackSourceUpdate is the answer of PUT /stacks/{id}/source: the source and
@@ -259,6 +277,8 @@ type CreateStackRequest struct {
 	WorkerPoolID string      `json:"worker_pool_id,omitempty"`
 	IAC          IACTool     `json:"iac"`
 	Source       StackSource `json:"source"`
+	// StateManagement is always sent, so the API default never decides the mode.
+	StateManagement StackStateManagement `json:"state_management"`
 }
 
 // UpdateStackRequest is the body of PUT /stacks/{id}; a nil field is left
