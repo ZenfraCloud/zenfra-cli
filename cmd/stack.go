@@ -163,6 +163,13 @@ cannot be changed after the stack is created:
 		if err != nil {
 			return fmt.Errorf("failed to create stack: %w", err)
 		}
+		// Another mode in the answer: no output, so a script does not go on
+		// with the stack. No delete and no retry; the user decides.
+		if got := stack.StateMode(); got != req.StateManagement.Mode {
+			cmd.SilenceUsage = true
+			return fmt.Errorf("stack %s was created, but the API reports state mode %q, not the requested %q. "+
+				"Do not run it. To delete it: zenfra stack delete %s", stack.ID, got, req.StateManagement.Mode, stack.ID)
+		}
 
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Stack '%s' created successfully!\n", stack.Name)
 		return formatters.PrintOutput(stack)
