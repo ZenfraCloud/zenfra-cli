@@ -279,6 +279,27 @@ func TestPrintStacksTableEngineHeader(t *testing.T) {
 	}
 }
 
+// The create and update answers have the pool ID but no pool name.
+func TestPrintStackDetailsWorkerPool(t *testing.T) {
+	viper.Set("output", "table")
+	defer viper.Reset()
+	cases := []struct{ name, json, want string }{
+		{"name and ID", `{"worker_pool_id":"e1","worker_pool_name":"private-eu"}`, "Worker Pool: private-eu (e1)\n"},
+		{"ID only", `{"worker_pool_id":"e1"}`, "Worker Pool: e1\n"},
+		{"no pool", `{}`, "Worker Pool: \n"},
+	}
+	for _, c := range cases {
+		var stack types.Stack
+		if err := json.Unmarshal([]byte(c.json), &stack); err != nil {
+			t.Fatal(err)
+		}
+		output := captureOutput(func() { _ = PrintOutput(&stack) })
+		if !strings.Contains(output, "\n"+c.want) {
+			t.Errorf("%s: output does not contain %q:\n%s", c.name, c.want, output)
+		}
+	}
+}
+
 func TestPrintStackBundlesTable(t *testing.T) {
 	viper.Set("output", "table")
 	defer viper.Reset()

@@ -170,7 +170,11 @@ func printStackDetails(stack *types.Stack) {
 	fmt.Printf("Name: %s\n", stack.Name)
 	fmt.Printf("Slug: %s\n", stack.Slug)
 	fmt.Printf("Space ID: %s\n", stack.SpaceID)
-	fmt.Printf("Worker Pool: %s (%s)\n", stack.WorkerPoolName, stack.WorkerPoolID)
+	pool := stack.WorkerPoolID // the create and update answers have no pool name
+	if stack.WorkerPoolName != "" {
+		pool = fmt.Sprintf("%s (%s)", stack.WorkerPoolName, stack.WorkerPoolID)
+	}
+	fmt.Printf("Worker Pool: %s\n", pool)
 	fmt.Printf("Public Pool Allowed: %t\n", stack.AllowPublicPool)
 	fmt.Printf("IaC: %s %s\n", stack.IAC.Engine, stack.IAC.Version)
 	fmt.Printf("Source: %s\n", stackSource(stack))
