@@ -30,7 +30,11 @@ var spaceListCmd = &cobra.Command{
 			return err
 		}
 
-		return formatters.PrintOutput(spaces)
+		if err := formatters.PrintOutput(spaces); err != nil {
+			return err
+		}
+		noteFullPage(cmd, len(spaces), 100, "spaces")
+		return nil
 	},
 }
 

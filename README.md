@@ -168,6 +168,7 @@ zenfra config get api_url
 ```
 
 - Run types: `TRACKED`, `PROPOSED` (alias `PLAN`), `DESTROY` and `TASK`.
+  `TASK` is reserved: custom task commands are not supported yet.
   `run create --type DESTROY` submits a destroy run with no confirmation
   prompt. By default a destroy run needs no approval, so it can run as soon
   as a worker takes it.
@@ -177,7 +178,8 @@ zenfra config get api_url
   the CLI shows "approval N of M recorded" and the run keeps waiting.
 - `space list`, `stack list`, `run list` and `bundle list` show only the first
   page that the API returns: at most 100 spaces or stacks, 20 runs or 50
-  bundles. There are no paging flags yet.
+  bundles. There are no paging flags yet. When a list is that long, a note on
+  stderr says that it can be incomplete.
 - `worker-pool create` prints the pool's API key once, on stdout. Store it
   then: the API does not show it again.
 

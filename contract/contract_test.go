@@ -335,7 +335,7 @@ func TestStackReads(t *testing.T) {
 	equal(t, "stack list Space ID", cell(t, out, seed.stackID, "Space ID"), seed.spaceID)
 	out, _ = c.ok("stack", "get", seed.stackID)
 	equal(t, "stack get Space ID", field(t, out, "Space ID"), seed.spaceID)
-	contains(t, "stack get Worker Pool", field(t, out, "Worker Pool"), "("+seed.poolID+")")
+	contains(t, "stack get Worker Pool", field(t, out, "Worker Pool"), seed.poolID)
 	out, _ = c.ok("stack", "list-bundles", seed.stackID)
 	equal(t, "stack list-bundles Source", cell(t, out, seed.autoBundleID, "Source"), "auto")
 }
@@ -406,18 +406,18 @@ func TestStackWrites(t *testing.T) {
 	unassigned := str(t, c.jsonObj("stack", "create", "--name", "cli-unassigned-"+unique, "--space-id", seed.spaceID,
 		"--engine", "terraform", "--engine-version", tfVersion, "--git-repository", gitURL), "id")
 	out, _ := c.ok("stack", "get", unassigned)
-	equal(t, "stack create without a pool: Worker Pool", field(t, out, "Worker Pool"), "()")
+	equal(t, "stack create without a pool: Worker Pool", field(t, out, "Worker Pool"), "")
 	equal(t, "stack create without a pool: Public Pool Allowed", field(t, out, "Public Pool Allowed"), "false")
 	// The API ignores worker_pool_id while the public pool is on: read the stack again.
 	c.ok("stack", "update", unassigned, "--worker-pool-id", seed.poolID)
 	out, _ = c.ok("stack", "get", unassigned)
-	contains(t, "stack update: Worker Pool", field(t, out, "Worker Pool"), "("+seed.poolID+")")
+	contains(t, "stack update: Worker Pool", field(t, out, "Worker Pool"), seed.poolID)
 
 	pooled := str(t, c.jsonObj("stack", "create", "--name", "cli-pooled-"+unique, "--space-id", seed.spaceID,
 		"--engine", "terraform", "--engine-version", tfVersion, "--git-repository", gitURL,
 		"--worker-pool-id", seed.poolID), "id")
 	out, _ = c.ok("stack", "get", pooled)
-	contains(t, "stack create with a pool: Worker Pool", field(t, out, "Worker Pool"), "("+seed.poolID+")")
+	contains(t, "stack create with a pool: Worker Pool", field(t, out, "Worker Pool"), seed.poolID)
 
 	c.ok("stack", "attach-bundle", pooled, "--bundle-id", bundleID)
 	out, _ = c.ok("stack", "list-bundles", pooled)
@@ -455,6 +455,7 @@ func TestWorkerPoolWrites(t *testing.T) {
 	// Key B has the role write; creating a pool needs admin.
 	stderr := c.as(seed.approverToken).fails("worker-pool", "create", "--name", name+"-denied")
 	contains(t, "worker-pool create with a write key", stderr, "insufficient permissions")
+	contains(t, "worker-pool create with a write key", stderr, "at least the Admin role")
 }
 
 // A pool without a worker keeps the run QUEUED, so the cancel is immediate.

@@ -33,7 +33,11 @@ var runListCmd = &cobra.Command{
 			return err
 		}
 
-		return formatters.PrintOutput(runs)
+		if err := formatters.PrintOutput(runs); err != nil {
+			return err
+		}
+		noteFullPage(cmd, len(runs), 20, "runs")
+		return nil
 	},
 }
 
@@ -64,7 +68,7 @@ Run types:
   TRACKED   plan, wait for approval, then apply
   PROPOSED  plan only (PLAN is an alias)
   DESTROY   destroy the stack's resources
-  TASK      run a command in the stack's workspace`,
+  TASK      reserved: custom task commands are not supported yet`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		stackID, _ := cmd.Flags().GetString("stack-id")
 		runType, _ := cmd.Flags().GetString("type")
@@ -140,10 +144,9 @@ than one approval, the run applies after the last required approval.`,
 func cancelMessage(c *types.RunCancel) string {
 	switch c.Action {
 	case "cancel_requested":
-		if c.GraceDeadline != nil {
-			return fmt.Sprintf("Cancellation requested for run %s; the worker stops it by %s.", c.RunID, *c.GraceDeadline)
-		}
-		return fmt.Sprintf("Cancellation requested for run %s.", c.RunID)
+		// grace_deadline is not the time the run stops: the worker and the
+		// server decide that later, so no time is printed.
+		return fmt.Sprintf("Cancellation requested for run %s. To check its status, run 'zenfra run get %s'.", c.RunID, c.RunID)
 	case "cancelled_immediately":
 		return fmt.Sprintf("Run %s cancelled.", c.RunID)
 	case "already_cancelled":
@@ -226,7 +229,7 @@ func init() {
 
 	// Create command flags
 	runCreateCmd.Flags().String("stack-id", "", "Stack ID to create run for (required)")
-	runCreateCmd.Flags().StringP("type", "t", "", "Type of run: TRACKED, PROPOSED (alias PLAN), DESTROY or TASK (required)")
+	runCreateCmd.Flags().StringP("type", "t", "", "Type of run: TRACKED, PROPOSED (alias PLAN), DESTROY or TASK (reserved) (required)")
 	runCreateCmd.Flags().StringArrayP("variable", "v", nil, "Runtime variable KEY=VALUE; repeat for more")
 	_ = runCreateCmd.MarkFlagRequired("stack-id")
 	_ = runCreateCmd.MarkFlagRequired("type")

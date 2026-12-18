@@ -293,6 +293,66 @@ func TestDoRequestErrorText(t *testing.T) {
 	}
 }
 
+// A 403 insufficient_role names the role from the WWW-Authenticate scope;
+// every other 403 keeps the server message alone.
+func TestDoRequest403NamesNeededRole(t *testing.T) {
+	const roleBody = `{"error":"insufficient_role","message":"insufficient permissions"}`
+	challenge := func(scope string) string {
+		return `Bearer error="insufficient_scope", error_description="insufficient permissions", scope="` + scope + `"`
+	}
+	hint := "The role of an API key is set when the key is created"
+	tests := []struct {
+		name, header, body string
+		want, notWant      []string
+	}{
+		{"admin", challenge("role:admin"), roleBody,
+			[]string{"API error (403): insufficient permissions", "needs an API key with at least the Admin role", hint}, nil},
+		{"write", challenge("role:write"), roleBody, []string{"at least the Write role", hint}, nil},
+		{"read", challenge("role:read"), roleBody, []string{"at least the Read role", hint}, nil},
+		{"owner-held action", challenge("role:"), roleBody,
+			[]string{"API error (403): insufficient permissions"}, []string{"role.", hint}},
+		{"unknown role", challenge("role:root"), roleBody, []string{"insufficient permissions"}, []string{"root", hint}},
+		{"no header", "", roleBody, []string{"insufficient permissions"}, []string{hint}},
+		{"other parameter ending in scope", `Bearer x-scope="role:admin", scope="role:write"`, roleBody,
+			[]string{"at least the Write role"}, []string{"Admin"}},
+		{"other code with a role scope", challenge("role:admin"), `{"error":"forbidden","message":"not allowed"}`,
+			[]string{"API error (403): not allowed"}, []string{hint}},
+		{"token type", challenge("type:user"), `{"error":"forbidden_token_type","message":"user token required"}`,
+			[]string{"API error (403): user token required"}, []string{hint}},
+		{"inactive user", `Bearer error="insufficient_scope"`, `{"error":"forbidden","message":"user account is inactive"}`,
+			[]string{"API error (403): user account is inactive"}, []string{hint}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateHome(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tt.header != "" {
+					w.Header().Set("WWW-Authenticate", tt.header)
+				}
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer server.Close()
+
+			client := &Client{httpClient: newHTTPClient(), baseURL: server.URL}
+			_, err := client.DoRequest("GET", "/test", nil)
+			if err == nil {
+				t.Fatal("want an error")
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("error %q does not contain %q", err.Error(), w)
+				}
+			}
+			for _, w := range tt.notWant {
+				if strings.Contains(err.Error(), w) {
+					t.Errorf("error %q contains %q", err.Error(), w)
+				}
+			}
+		})
+	}
+}
+
 // The API answers 401 as {"error": code, "message": msg}.
 func TestDoRequest401KeepsCredentials(t *testing.T) {
 	home := isolateHome(t)

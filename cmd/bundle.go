@@ -30,7 +30,11 @@ var bundleListCmd = &cobra.Command{
 			return err
 		}
 
-		return formatters.PrintOutput(bundles)
+		if err := formatters.PrintOutput(bundles); err != nil {
+			return err
+		}
+		noteFullPage(cmd, len(bundles), 50, "bundles")
+		return nil
 	},
 }
 

@@ -156,7 +156,7 @@ func stackSource(stack *types.Stack) string {
 
 func printStacksTable(stacks []types.Stack) {
 	table := tablewriter.NewWriter(os.Stdout)
-	table.Header("ID", "Name", "Space ID", "IaC", "Source", "Created At")
+	table.Header("ID", "Name", "Space ID", "Engine", "Source", "Created At")
 	for i := range stacks {
 		stack := &stacks[i]
 		_ = table.Append([]string{stack.ID, stack.Name, stack.SpaceID, stack.IAC.Engine + " " + stack.IAC.Version,
@@ -170,7 +170,11 @@ func printStackDetails(stack *types.Stack) {
 	fmt.Printf("Name: %s\n", stack.Name)
 	fmt.Printf("Slug: %s\n", stack.Slug)
 	fmt.Printf("Space ID: %s\n", stack.SpaceID)
-	fmt.Printf("Worker Pool: %s (%s)\n", stack.WorkerPoolName, stack.WorkerPoolID)
+	pool := stack.WorkerPoolID // the create and update answers have no pool name
+	if stack.WorkerPoolName != "" {
+		pool = fmt.Sprintf("%s (%s)", stack.WorkerPoolName, stack.WorkerPoolID)
+	}
+	fmt.Printf("Worker Pool: %s\n", pool)
 	fmt.Printf("Public Pool Allowed: %t\n", stack.AllowPublicPool)
 	fmt.Printf("IaC: %s %s\n", stack.IAC.Engine, stack.IAC.Version)
 	fmt.Printf("Source: %s\n", stackSource(stack))
