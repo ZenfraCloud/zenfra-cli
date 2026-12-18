@@ -1,0 +1,33 @@
+{
+  "id": "65f0c0ffee0000000000d001",
+  "organization_id": "65f0c0ffee0000000000b001",
+  "space_id": "65f0c0ffee0000000000c001",
+  "name": "network",
+  "slug": "network",
+  "worker_pool_id": "65f0c0ffee0000000000e001",
+  "allow_public_pool": false,
+  "iac": {"engine": "opentofu", "version": "1.8.0"},
+  "source": {
+    "type": "raw_git",
+    "raw_git": {"url": "https://git.example.test/infra.git", "ref": {"type": "branch", "name": "main"}, "path": "network"}
+  },
+  "triggers": {"on_push": {"enabled": false}, "on_pull_request": {"enabled": false}},
+  "labels": ["team:platform"],
+  "lock_version": 4,
+  "created_by": "65f0c0ffee0000000000a001",
+  "created_at": "2026-03-01T09:00:00Z",
+  "updated_by": "65f0c0ffee0000000000a001",
+  "updated_at": "2026-03-02T09:00:00Z",
+  "last_run": {
+    "id": "65f0c0ffee0000000000f001",
+    "type": "TRACKED",
+    "status": "FINISHED",
+    "triggered_by": "65f0c0ffee0000000000a001",
+    "triggered_at": "2026-12-10T12:00:00Z",
+    "finished_at": "2026-12-10T12:04:00Z"
+  },
+  "drift_schedule_count": 0,
+  "worker_pool_name": "private-eu",
+  "allowed_actions": ["run.create", "stack.update", "stack.delete"],
+  "observability": {"setting": "inherit", "effective": false}
+}

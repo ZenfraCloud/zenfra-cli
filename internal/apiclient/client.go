@@ -1,0 +1,581 @@
+// Package apiclient is the HTTP client for the Zenfra API. It creates
+// requests, authenticates them and parses the responses.
+package apiclient
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/ZenfraCloud/zenfra-cli/internal/auth"
+	"github.com/ZenfraCloud/zenfra-cli/internal/config"
+	"github.com/ZenfraCloud/zenfra-cli/pkg/types"
+)
+
+// Version is the CLI version; main sets it before any request.
+var Version = "dev"
+
+// stderr receives warnings, so stdout stays parseable in -o json/yaml.
+var stderr io.Writer = os.Stderr
+
+// deprecationWarned makes the deprecation warning appear once for each command (process).
+var deprecationWarned atomic.Bool
+
+type Client struct {
+	httpClient *http.Client
+	baseURL    string
+	token      string
+	tokenErr   error // why there is no key; DoRequest sends nothing then
+}
+
+// apiBase is the configured endpoint without a final "/", so that joining
+// "/api/v1/..." gives one slash; a path prefix in the endpoint stays.
+func apiBase() string {
+	return strings.TrimRight(config.GetAPIURL(), "/")
+}
+
+// New uses the key from ZENFRA_API_TOKEN, else from the stored file.
+func New() *Client {
+	token, err := auth.Token(config.GetAPIURL())
+	return &Client{
+		httpClient: newHTTPClient(),
+		baseURL:    apiBase(),
+		token:      token,
+		tokenErr:   err,
+	}
+}
+
+// NewWithToken uses only the given key: login checks a candidate key with it.
+func NewWithToken(token string) *Client {
+	return &Client{
+		httpClient: newHTTPClient(),
+		baseURL:    apiBase(),
+		token:      token,
+	}
+}
+
+func newHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 30 * time.Second,
+		// The API key goes only to the origin it is meant for. Go's own rule
+		// compares only the host name, so a scheme or port change keeps the key.
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			if !sameOrigin(via[0].URL, req.URL) {
+				return errors.New("refused a redirect to a different origin")
+			}
+			return nil
+		},
+	}
+}
+
+// keyTransportAllowed is true for HTTPS, and for plain HTTP only to a loopback
+// host (local tests and a local API). The redirect check keeps the same origin.
+func keyTransportAllowed(u *url.URL) bool {
+	if u.Scheme == "https" {
+		return true
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// sameOrigin compares scheme, host and effective port (see auth.Origin).
+func sameOrigin(a, b *url.URL) bool {
+	return auth.Origin(a) == auth.Origin(b)
+}
+
+func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, err error) {
+	if c.tokenErr != nil {
+		return nil, fmt.Errorf("%w. Run 'zenfra login' or set %s", c.tokenErr, auth.TokenEnv)
+	}
+	token := c.token
+	// The server controls error bodies and redirect targets; never print the key from them.
+	defer func() {
+		if err != nil && token != "" && strings.Contains(err.Error(), token) {
+			err = errors.New(strings.ReplaceAll(err.Error(), token, "[redacted]"))
+		}
+	}()
+
+	var bodyReader io.Reader
+
+	if body != nil {
+		jsonData, err := json.Marshal(body)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal request body: %w", err)
+		}
+		bodyReader = bytes.NewBuffer(jsonData)
+	}
+
+	req, err := http.NewRequest(method, c.baseURL+path, bodyReader)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("User-Agent", fmt.Sprintf("zenfra-cli/%s (%s/%s)", Version, runtime.GOOS, runtime.GOARCH))
+
+	if token != "" {
+		if !keyTransportAllowed(req.URL) {
+			return nil, fmt.Errorf("refused to send the API key over plain HTTP to %s: use an https:// endpoint", req.URL.Host)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	// Fixed text: the header value is server-controlled and is never echoed to the terminal.
+	if resp.Header.Get("Deprecation") != "" && deprecationWarned.CompareAndSwap(false, true) {
+		_, _ = fmt.Fprintln(stderr, "Warning: the Zenfra API marks a request of this command as deprecated. Update zenfra-cli.")
+	}
+
+	responseBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response: %w", err)
+	}
+
+	if resp.StatusCode >= 400 {
+		msg := errorMessage(responseBody)
+		if msg == "" {
+			msg = http.StatusText(resp.StatusCode)
+		}
+		// A 401 keeps the stored credentials: the user decides when to log in again.
+		if resp.StatusCode == http.StatusUnauthorized {
+			return nil, fmt.Errorf("API error (401): %s. Run 'zenfra login'", msg)
+		}
+		return nil, fmt.Errorf("API error (%d): %s", resp.StatusCode, msg)
+	}
+
+	return responseBody, nil
+}
+
+// decodeList reads the array under key of a list response. A response without
+// the key is an error, never an empty list; an empty or null array is an empty
+// (non-nil) list, so -o json prints []. Unknown keys such as pagination are ignored.
+func decodeList[T any](data []byte, key string) ([]T, error) {
+	var wrapper map[string]json.RawMessage
+	if err := json.Unmarshal(data, &wrapper); err != nil {
+		return nil, fmt.Errorf("failed to parse the list response: %w", err)
+	}
+	raw, ok := wrapper[key]
+	if !ok {
+		return nil, fmt.Errorf("unexpected API response: no %q list", key)
+	}
+	items := []T{}
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, fmt.Errorf("failed to parse the %q list: %w", key, err)
+	}
+	if items == nil {
+		items = []T{}
+	}
+	return items, nil
+}
+
+// withFilter adds one escaped query parameter when value is set.
+func withFilter(path, name, value string) string {
+	if value == "" {
+		return path
+	}
+	return path + "?" + url.Values{name: {value}}.Encode()
+}
+
+// errorMessage reads the backend error shapes {"code","message"} and
+// {"error"[,"message"]}: message, else error, else the raw body.
+func errorMessage(body []byte) string {
+	var e struct {
+		Message string `json:"message"`
+		Error   string `json:"error"`
+	}
+	if json.Unmarshal(body, &e) == nil {
+		if e.Message != "" {
+			return e.Message
+		}
+		if e.Error != "" {
+			return e.Error
+		}
+	}
+	return strings.TrimSpace(string(body))
+}
+
+func (c *Client) GetMe() (*types.User, error) {
+	data, err := c.DoRequest("GET", "/api/v1/users/me", nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var user types.User
+	if err := json.Unmarshal(data, &user); err != nil {
+		return nil, fmt.Errorf("failed to parse user response: %w", err)
+	}
+
+	return &user, nil
+}
+
+func (c *Client) GetOrganizationDetails() (*types.Organization, error) {
+	data, err := c.DoRequest("GET", "/api/v1/organizations/current", nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var org types.Organization
+	if err := json.Unmarshal(data, &org); err != nil {
+		return nil, fmt.Errorf("failed to parse organization response: %w", err)
+	}
+
+	return &org, nil
+}
+
+func (c *Client) ListSpaces() ([]types.Space, error) {
+	data, err := c.DoRequest("GET", "/api/v1/spaces", nil)
+	if err != nil {
+		return nil, err
+	}
+	return decodeList[types.Space](data, "spaces")
+}
+
+func (c *Client) GetSpaceDetails(id string) (*types.Space, error) {
+	data, err := c.DoRequest("GET", fmt.Sprintf("/api/v1/spaces/%s", id), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var space types.Space
+	if err := json.Unmarshal(data, &space); err != nil {
+		return nil, fmt.Errorf("failed to parse space response: %w", err)
+	}
+
+	return &space, nil
+}
+
+func (c *Client) ListStacks(spaceID string) ([]types.Stack, error) {
+	data, err := c.DoRequest("GET", withFilter("/api/v1/stacks", "space_id", spaceID), nil)
+	if err != nil {
+		return nil, err
+	}
+	return decodeList[types.Stack](data, "stacks")
+}
+
+func (c *Client) GetStackDetails(id string) (*types.Stack, error) {
+	data, err := c.DoRequest("GET", fmt.Sprintf("/api/v1/stacks/%s", id), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var stack types.Stack
+	if err := json.Unmarshal(data, &stack); err != nil {
+		return nil, fmt.Errorf("failed to parse stack response: %w", err)
+	}
+
+	return &stack, nil
+}
+
+// ListStackBundles returns the explicit attachments, then the bundles that
+// attach by label (source "auto"), in one slice.
+func (c *Client) ListStackBundles(stackID string) ([]types.StackBundle, error) {
+	data, err := c.DoRequest("GET", fmt.Sprintf("/api/v1/stacks/%s/bundles", stackID), nil)
+	if err != nil {
+		return nil, err
+	}
+	explicit, err := decodeList[types.StackBundle](data, "attachments")
+	if err != nil {
+		return nil, err
+	}
+	auto, err := decodeList[types.StackBundle](data, "auto_attached")
+	if err != nil {
+		return nil, err
+	}
+	return append(explicit, auto...), nil
+}
+
+func (c *Client) ListRuns(stackID string) ([]types.Run, error) {
+	data, err := c.DoRequest("GET", withFilter("/api/v1/runs", "stack_id", stackID), nil)
+	if err != nil {
+		return nil, err
+	}
+	return decodeList[types.Run](data, "runs")
+}
+
+func (c *Client) GetRunDetails(id string) (*types.Run, error) {
+	data, err := c.DoRequest("GET", fmt.Sprintf("/api/v1/runs/%s", id), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var run types.Run
+	if err := json.Unmarshal(data, &run); err != nil {
+		return nil, fmt.Errorf("failed to parse run response: %w", err)
+	}
+
+	return &run, nil
+}
+
+func (c *Client) ListBundles() ([]types.Bundle, error) {
+	data, err := c.DoRequest("GET", "/api/v1/bundles", nil)
+	if err != nil {
+		return nil, err
+	}
+	return decodeList[types.Bundle](data, "bundles")
+}
+
+func (c *Client) GetBundleDetails(id string) (*types.Bundle, error) {
+	data, err := c.DoRequest("GET", fmt.Sprintf("/api/v1/bundles/%s", id), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var bundle types.Bundle
+	if err := json.Unmarshal(data, &bundle); err != nil {
+		return nil, fmt.Errorf("failed to parse bundle response: %w", err)
+	}
+
+	return &bundle, nil
+}
+
+func (c *Client) ListWorkerPools() ([]types.WorkerPool, error) {
+	data, err := c.DoRequest("GET", "/api/v1/worker-pools", nil)
+	if err != nil {
+		return nil, err
+	}
+	return decodeList[types.WorkerPool](data, "pools")
+}
+
+func (c *Client) GetWorkerPoolDetails(id string) (*types.WorkerPool, error) {
+	data, err := c.DoRequest("GET", fmt.Sprintf("/api/v1/worker-pools/%s", id), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var pool types.WorkerPool
+	if err := json.Unmarshal(data, &pool); err != nil {
+		return nil, fmt.Errorf("failed to parse worker pool response: %w", err)
+	}
+
+	return &pool, nil
+}
+
+// CRUD operations for Spaces
+
+func (c *Client) CreateSpace(req *types.CreateSpaceRequest) (*types.Space, error) {
+	data, err := c.DoRequest("POST", "/api/v1/spaces", req)
+	if err != nil {
+		return nil, err
+	}
+
+	var space types.Space
+	if err := json.Unmarshal(data, &space); err != nil {
+		return nil, fmt.Errorf("failed to parse space response: %w", err)
+	}
+
+	return &space, nil
+}
+
+func (c *Client) UpdateSpace(id string, req *types.UpdateSpaceRequest) (*types.Space, error) {
+	data, err := c.DoRequest("PUT", fmt.Sprintf("/api/v1/spaces/%s", id), req)
+	if err != nil {
+		return nil, err
+	}
+
+	var space types.Space
+	if err := json.Unmarshal(data, &space); err != nil {
+		return nil, fmt.Errorf("failed to parse space response: %w", err)
+	}
+
+	return &space, nil
+}
+
+func (c *Client) DeleteSpace(id string) error {
+	_, err := c.DoRequest("DELETE", fmt.Sprintf("/api/v1/spaces/%s", id), nil)
+	return err
+}
+
+// CRUD operations for Stacks
+
+func (c *Client) CreateStack(req *types.CreateStackRequest) (*types.Stack, error) {
+	data, err := c.DoRequest("POST", "/api/v1/stacks", req)
+	if err != nil {
+		return nil, err
+	}
+
+	var stack types.Stack
+	if err := json.Unmarshal(data, &stack); err != nil {
+		return nil, fmt.Errorf("failed to parse stack response: %w", err)
+	}
+
+	return &stack, nil
+}
+
+func (c *Client) UpdateStack(id string, req *types.UpdateStackRequest) (*types.Stack, error) {
+	data, err := c.DoRequest("PUT", fmt.Sprintf("/api/v1/stacks/%s", id), req)
+	if err != nil {
+		return nil, err
+	}
+
+	var stack types.Stack
+	if err := json.Unmarshal(data, &stack); err != nil {
+		return nil, fmt.Errorf("failed to parse stack response: %w", err)
+	}
+
+	return &stack, nil
+}
+
+func (c *Client) DeleteStack(id string) error {
+	_, err := c.DoRequest("DELETE", fmt.Sprintf("/api/v1/stacks/%s", id), nil)
+	return err
+}
+
+// Stack-Bundle Management
+
+func (c *Client) AttachBundleToStack(stackID string, req *types.AttachBundleRequest) error {
+	_, err := c.DoRequest("POST", fmt.Sprintf("/api/v1/stacks/%s/bundles", stackID), req)
+	return err
+}
+
+func (c *Client) DetachBundleFromStack(stackID string, req *types.DetachBundleRequest) error {
+	_, err := c.DoRequest("DELETE", fmt.Sprintf("/api/v1/stacks/%s/bundles/%s", stackID, req.BundleID), nil)
+	return err
+}
+
+// CRUD operations for Bundles
+
+func (c *Client) CreateBundle(req *types.CreateBundleRequest) (*types.Bundle, error) {
+	data, err := c.DoRequest("POST", "/api/v1/bundles", req)
+	if err != nil {
+		return nil, err
+	}
+
+	var bundle types.Bundle
+	if err := json.Unmarshal(data, &bundle); err != nil {
+		return nil, fmt.Errorf("failed to parse bundle response: %w", err)
+	}
+
+	return &bundle, nil
+}
+
+// UpdateBundle changes bundle metadata; the API answers only a message.
+func (c *Client) UpdateBundle(id string, req *types.UpdateBundleRequest) (*types.Acknowledgment, error) {
+	data, err := c.DoRequest("PUT", fmt.Sprintf("/api/v1/bundles/%s", id), req)
+	if err != nil {
+		return nil, err
+	}
+
+	var ack types.Acknowledgment
+	if err := json.Unmarshal(data, &ack); err != nil {
+		return nil, fmt.Errorf("failed to parse bundle update response: %w", err)
+	}
+
+	return &ack, nil
+}
+
+func (c *Client) DeleteBundle(id string) error {
+	_, err := c.DoRequest("DELETE", fmt.Sprintf("/api/v1/bundles/%s", id), nil)
+	return err
+}
+
+// CRUD operations for Worker Pools
+
+func (c *Client) CreateWorkerPool(req *types.CreateWorkerPoolRequest) (*types.WorkerPoolCreated, error) {
+	data, err := c.DoRequest("POST", "/api/v1/worker-pools", req)
+	if err != nil {
+		return nil, err
+	}
+
+	var created types.WorkerPoolCreated
+	if err := json.Unmarshal(data, &created); err != nil {
+		return nil, fmt.Errorf("failed to parse worker pool response: %w", err)
+	}
+
+	return &created, nil
+}
+
+func (c *Client) UpdateWorkerPool(id string, req *types.UpdateWorkerPoolRequest) (*types.WorkerPool, error) {
+	data, err := c.DoRequest("PATCH", fmt.Sprintf("/api/v1/worker-pools/%s", id), req)
+	if err != nil {
+		return nil, err
+	}
+
+	var pool types.WorkerPool
+	if err := json.Unmarshal(data, &pool); err != nil {
+		return nil, fmt.Errorf("failed to parse worker pool response: %w", err)
+	}
+
+	return &pool, nil
+}
+
+func (c *Client) DeleteWorkerPool(id string) error {
+	_, err := c.DoRequest("DELETE", fmt.Sprintf("/api/v1/worker-pools/%s", id), nil)
+	return err
+}
+
+// Run Management
+
+func (c *Client) CreateRun(req *types.CreateRunRequest) (*types.RunCreated, error) {
+	data, err := c.DoRequest("POST", "/api/v1/runs", req)
+	if err != nil {
+		return nil, err
+	}
+
+	var run types.RunCreated
+	if err := json.Unmarshal(data, &run); err != nil {
+		return nil, fmt.Errorf("failed to parse run response: %w", err)
+	}
+
+	return &run, nil
+}
+
+func (c *Client) ApproveRun(id string) (*types.RunApproval, error) {
+	data, err := c.DoRequest("POST", fmt.Sprintf("/api/v1/runs/%s/approve", id), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var run types.RunApproval
+	if err := json.Unmarshal(data, &run); err != nil {
+		return nil, fmt.Errorf("failed to parse run response: %w", err)
+	}
+
+	return &run, nil
+}
+
+func (c *Client) CancelRun(id string) (*types.RunCancel, error) {
+	data, err := c.DoRequest("POST", fmt.Sprintf("/api/v1/runs/%s/cancel", id), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var run types.RunCancel
+	if err := json.Unmarshal(data, &run); err != nil {
+		return nil, fmt.Errorf("failed to parse run response: %w", err)
+	}
+
+	return &run, nil
+}
+
+func (c *Client) GetRunLogs(id string) (string, error) {
+	data, err := c.DoRequest("GET", fmt.Sprintf("/api/v1/runs/%s/logs", id), nil)
+	if err != nil {
+		return "", err
+	}
+
+	return string(data), nil
+}

@@ -1,0 +1,23 @@
+{
+  "id": "65f0c0ffee0000000000aa01",
+  "organization_id": "65f0c0ffee0000000000b001",
+  "space_id": "65f0c0ffee0000000000c001",
+  "name": "AWS credentials",
+  "slug": "aws-credentials",
+  "description": "Shared AWS settings",
+  "labels": ["cloud:aws"],
+  "auto_attach_labels": [],
+  "content_version": 2,
+  "attached_stacks_count": 5,
+  "hmac_fingerprint": "sha256:0f1e2d",
+  "hmac_key_version": 1,
+  "environment_variables": [
+    {"key": "AWS_REGION", "value": "eu-west-1", "secret": false},
+    {"key": "AWS_SECRET_ACCESS_KEY", "description": "rotated monthly", "secret": true}
+  ],
+  "mounted_files": [],
+  "created_at": "2026-04-01T08:00:00Z",
+  "updated_at": "2026-04-02T08:00:00Z",
+  "created_by": "65f0c0ffee0000000000a001",
+  "updated_by": "65f0c0ffee0000000000a001"
+}

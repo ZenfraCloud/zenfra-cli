@@ -1,0 +1,16 @@
+{
+  "id": "65f0c0ffee0000000000a001",
+  "email": "dev@example.test",
+  "name": "Dev User",
+  "organization_id": "65f0c0ffee0000000000b001",
+  "role": "admin",
+  "email_verified": true,
+  "organization": {
+    "id": "65f0c0ffee0000000000b001",
+    "name": "Example Org",
+    "slug": "example-org",
+    "plan": "growth",
+    "feature_flags": {"sso": true},
+    "limits": {"stacks": {"max": 50}}
+  }
+}

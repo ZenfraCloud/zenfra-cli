@@ -1,0 +1,278 @@
+// Stack management commands for the Zenfra CLI.
+// Provides commands to list and view stack details and bundles.
+
+package cmd
+
+import (
+	"fmt"
+
+	"github.com/ZenfraCloud/zenfra-cli/internal/apiclient"
+	"github.com/ZenfraCloud/zenfra-cli/internal/formatters"
+	"github.com/ZenfraCloud/zenfra-cli/internal/utils"
+	"github.com/ZenfraCloud/zenfra-cli/pkg/types"
+	"github.com/spf13/cobra"
+)
+
+var stackCmd = &cobra.Command{
+	Use:   "stack",
+	Short: "Manage stacks",
+	Long:  `Create, update, delete, list and view stacks within your organization.`,
+}
+
+var stackListCmd = &cobra.Command{
+	Use:   "list",
+	Short: "List stacks (first page, at most 100)",
+	Long:  `List stacks, optionally filtered by space: the first page from the API, at most 100.`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		spaceID, _ := cmd.Flags().GetString("space-id")
+
+		client := apiclient.New()
+		stacks, err := client.ListStacks(spaceID)
+		if err != nil {
+			return err
+		}
+
+		return formatters.PrintOutput(stacks)
+	},
+}
+
+var stackGetCmd = &cobra.Command{
+	Use:   "get <stack-id>",
+	Short: "Get stack details",
+	Long:  `Display detailed information about a specific stack.`,
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		stackID := args[0]
+
+		client := apiclient.New()
+		stack, err := client.GetStackDetails(stackID)
+		if err != nil {
+			return fmt.Errorf("failed to get stack details: %w", err)
+		}
+
+		return formatters.PrintOutput(stack)
+	},
+}
+
+var stackListBundlesCmd = &cobra.Command{
+	Use:   "list-bundles <stack-id>",
+	Short: "List bundles attached to a stack",
+	Long:  `List all configuration bundles attached to a specific stack.`,
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		stackID := args[0]
+
+		client := apiclient.New()
+		bundles, err := client.ListStackBundles(stackID)
+		if err != nil {
+			return fmt.Errorf("failed to list stack bundles: %w", err)
+		}
+
+		return formatters.PrintOutput(bundles)
+	},
+}
+
+var stackCreateRequired = []string{"name", "space-id", "engine", "engine-version", "git-repository"}
+
+var stackCreateCmd = &cobra.Command{
+	Use:   "create",
+	Short: "Create a new stack",
+	Long: `Create a new stack in a space, with its source in a git repository.
+The server checks the engine, the version and the repository URL.`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		flag := func(name string) string { v, _ := cmd.Flags().GetString(name); return v }
+		// MarkFlagRequired accepts an explicit "" or spaces; refuse them here.
+		for _, name := range stackCreateRequired {
+			if err := utils.ValidateRequired(name, flag(name)); err != nil {
+				return err
+			}
+		}
+		req := &types.CreateStackRequest{
+			SpaceID:      flag("space-id"),
+			Name:         flag("name"),
+			Slug:         flag("slug"),
+			WorkerPoolID: flag("worker-pool-id"),
+			IAC:          types.IACTool{Engine: flag("engine"), Version: flag("engine-version")},
+			Source: types.StackSource{Type: "raw_git", RawGit: &types.StackSourceRawGit{
+				URL:  flag("git-repository"),
+				Ref:  types.StackSourceRef{Type: "branch", Name: flag("git-branch")},
+				Path: flag("git-path"),
+			}},
+		}
+
+		client := apiclient.New()
+		stack, err := client.CreateStack(req)
+		if err != nil {
+			return fmt.Errorf("failed to create stack: %w", err)
+		}
+
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Stack '%s' created successfully!\n", stack.Name)
+		return formatters.PrintOutput(stack)
+	},
+}
+
+var stackUpdateCmd = &cobra.Command{
+	Use:   "update <stack-id>",
+	Short: "Update an existing stack",
+	Long: `Update a stack's name or worker pool. Only the flags you give are changed.
+--worker-pool-id moves the stack to that private pool and turns off the public
+pool; --worker-pool-id "" leaves the stack unassigned.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		req := &types.UpdateStackRequest{}
+		if cmd.Flags().Changed("name") {
+			name, _ := cmd.Flags().GetString("name")
+			req.Name = &name
+		}
+		if cmd.Flags().Changed("worker-pool-id") {
+			poolID, _ := cmd.Flags().GetString("worker-pool-id")
+			public := false
+			req.WorkerPoolID, req.AllowPublicPool = &poolID, &public
+		}
+		if req.Name == nil && req.WorkerPoolID == nil {
+			return fmt.Errorf("give --name or --worker-pool-id")
+		}
+
+		client := apiclient.New()
+		stack, err := client.UpdateStack(args[0], req)
+		if err != nil {
+			return fmt.Errorf("failed to update stack: %w", err)
+		}
+
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Stack '%s' updated successfully!\n", stack.Name)
+		return formatters.PrintOutput(stack)
+	},
+}
+
+var stackDeleteCmd = &cobra.Command{
+	Use:   "delete <stack-id>",
+	Short: "Delete a stack",
+	Long:  `Delete a stack from your organization. This action cannot be undone.`,
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		stackID := args[0]
+		skipConfirmation, _ := cmd.Flags().GetBool("yes")
+
+		// Get stack details for confirmation
+		client := apiclient.New()
+		stack, err := client.GetStackDetails(stackID)
+		if err != nil {
+			return fmt.Errorf("failed to get stack details: %w", err)
+		}
+
+		confirmed, err := utils.ConfirmAction(
+			fmt.Sprintf("Are you sure you want to delete stack '%s' (%s)?", stack.Name, stack.ID),
+			skipConfirmation,
+		)
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Delete operation cancelled.")
+			return nil
+		}
+
+		if err := client.DeleteStack(stackID); err != nil {
+			return fmt.Errorf("failed to delete stack: %w", err)
+		}
+
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Stack '%s' deleted successfully!\n", stack.Name)
+		return nil
+	},
+}
+
+var stackAttachBundleCmd = &cobra.Command{
+	Use:   "attach-bundle <stack-id>",
+	Short: "Attach a configuration bundle to a stack",
+	Long:  `Attach a configuration bundle to a stack.`,
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		stackID := args[0]
+		bundleID, _ := cmd.Flags().GetString("bundle-id")
+
+		if err := utils.ValidateRequired("bundle-id", bundleID); err != nil {
+			return err
+		}
+
+		req := &types.AttachBundleRequest{BundleID: bundleID}
+
+		client := apiclient.New()
+		if err := client.AttachBundleToStack(stackID, req); err != nil {
+			return fmt.Errorf("failed to attach bundle to stack: %w", err)
+		}
+
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Bundle '%s' attached to stack '%s' successfully!\n", bundleID, stackID)
+		return nil
+	},
+}
+
+var stackDetachBundleCmd = &cobra.Command{
+	Use:   "detach-bundle <stack-id>",
+	Short: "Detach a configuration bundle from a stack",
+	Long:  `Detach a configuration bundle from a stack.`,
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		stackID := args[0]
+		bundleID, _ := cmd.Flags().GetString("bundle-id")
+
+		if err := utils.ValidateRequired("bundle-id", bundleID); err != nil {
+			return err
+		}
+
+		req := &types.DetachBundleRequest{
+			BundleID: bundleID,
+		}
+
+		client := apiclient.New()
+		if err := client.DetachBundleFromStack(stackID, req); err != nil {
+			return fmt.Errorf("failed to detach bundle from stack: %w", err)
+		}
+
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Bundle '%s' detached from stack '%s' successfully!\n", bundleID, stackID)
+		return nil
+	},
+}
+
+func init() {
+	rootCmd.AddCommand(stackCmd)
+	stackCmd.AddCommand(stackListCmd)
+	stackCmd.AddCommand(stackGetCmd)
+	stackCmd.AddCommand(stackListBundlesCmd)
+	stackCmd.AddCommand(stackCreateCmd)
+	stackCmd.AddCommand(stackUpdateCmd)
+	stackCmd.AddCommand(stackDeleteCmd)
+	stackCmd.AddCommand(stackAttachBundleCmd)
+	stackCmd.AddCommand(stackDetachBundleCmd)
+
+	// List command flags
+	stackListCmd.Flags().String("space-id", "", "Filter stacks by space ID")
+
+	// Create command flags
+	stackCreateCmd.Flags().StringP("name", "n", "", "Name of the stack (required)")
+	stackCreateCmd.Flags().String("space-id", "", "Space ID where the stack will be created (required)")
+	stackCreateCmd.Flags().String("slug", "", "Slug of the stack; the server derives one from the name when omitted")
+	stackCreateCmd.Flags().String("engine", "", "IaC engine: terraform or opentofu (required)")
+	stackCreateCmd.Flags().String("engine-version", "", "IaC engine version, such as 1.8.0 (required)")
+	stackCreateCmd.Flags().String("worker-pool-id", "", "Private worker pool ID; omitting it leaves the stack unassigned")
+	stackCreateCmd.Flags().String("git-repository", "", "Git repository URL (required)")
+	stackCreateCmd.Flags().String("git-branch", "main", "Git branch to use")
+	stackCreateCmd.Flags().String("git-path", "", "Path within the Git repository")
+	for _, name := range stackCreateRequired {
+		_ = stackCreateCmd.MarkFlagRequired(name)
+	}
+
+	// Update command flags
+	stackUpdateCmd.Flags().StringP("name", "n", "", "New name for the stack")
+	stackUpdateCmd.Flags().String("worker-pool-id", "", "Private worker pool ID; \"\" leaves the stack unassigned")
+
+	// Delete command flags
+	stackDeleteCmd.Flags().BoolP("yes", "y", false, "Skip confirmation prompt")
+
+	// Attach bundle command flags
+	stackAttachBundleCmd.Flags().String("bundle-id", "", "Bundle ID to attach (required)")
+	_ = stackAttachBundleCmd.MarkFlagRequired("bundle-id")
+
+	// Detach bundle command flags
+	stackDetachBundleCmd.Flags().String("bundle-id", "", "Bundle ID to detach (required)")
+	_ = stackDetachBundleCmd.MarkFlagRequired("bundle-id")
+}

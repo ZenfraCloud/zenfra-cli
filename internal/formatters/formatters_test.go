@@ -1,0 +1,326 @@
+// Unit tests for output formatting functionality.
+// Tests table, JSON, and YAML output formats.
+
+package formatters
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ZenfraCloud/zenfra-cli/pkg/types"
+	"github.com/spf13/viper"
+)
+
+func captureOutput(f func()) string {
+	old := os.Stdout
+	r, w, _ := os.Pipe()
+	os.Stdout = w
+
+	f()
+
+	_ = w.Close()
+	os.Stdout = old
+
+	var buf bytes.Buffer
+	_, _ = io.Copy(&buf, r)
+	return buf.String()
+}
+
+func TestPrintOutputJSON(t *testing.T) {
+	viper.Set("output", "json")
+	defer viper.Reset()
+
+	testData := map[string]string{"test": "value"}
+
+	output := captureOutput(func() {
+		err := PrintOutput(testData)
+		if err != nil {
+			t.Errorf("Expected no error, got %v", err)
+		}
+	})
+
+	if !strings.Contains(output, `"test": "value"`) {
+		t.Errorf("Expected JSON output to contain test data, got: %s", output)
+	}
+}
+
+func TestPrintOutputYAML(t *testing.T) {
+	viper.Set("output", "yaml")
+	defer viper.Reset()
+
+	testData := map[string]string{"test": "value"}
+
+	output := captureOutput(func() {
+		err := PrintOutput(testData)
+		if err != nil {
+			t.Errorf("Expected no error, got %v", err)
+		}
+	})
+
+	if !strings.Contains(output, "test: value") {
+		t.Errorf("Expected YAML output to contain test data, got: %s", output)
+	}
+}
+
+func TestPrintOutputTable(t *testing.T) {
+	viper.Set("output", "table")
+	defer viper.Reset()
+
+	testTime := time.Now()
+	spaces := []types.Space{
+		{
+			ID:          "space-1",
+			Name:        "Test Space",
+			Description: "A test space",
+			CreatedAt:   testTime,
+		},
+	}
+
+	output := captureOutput(func() {
+		err := PrintOutput(spaces)
+		if err != nil {
+			t.Errorf("Expected no error, got %v", err)
+		}
+	})
+
+	if !strings.Contains(output, "space-1") {
+		t.Errorf("Expected table output to contain space ID, got: %s", output)
+	}
+	if !strings.Contains(output, "Test Space") {
+		t.Errorf("Expected table output to contain space name, got: %s", output)
+	}
+}
+
+func TestPrintOutputUnsupportedFormat(t *testing.T) {
+	viper.Set("output", "invalid")
+	defer viper.Reset()
+
+	testData := map[string]string{"test": "value"}
+
+	err := PrintOutput(testData)
+	if err == nil {
+		t.Error("Expected error for unsupported format")
+	}
+
+	expectedMsg := "unsupported output format: invalid"
+	if err.Error() != expectedMsg {
+		t.Errorf("Expected error message %s, got %s", expectedMsg, err.Error())
+	}
+}
+
+func TestPrintTableUnsupportedType(t *testing.T) {
+	viper.Set("output", "table")
+	defer viper.Reset()
+
+	testData := "unsupported type"
+
+	err := PrintOutput(testData)
+	if err == nil {
+		t.Error("Expected error for unsupported data type")
+	}
+
+	expectedMsg := "unsupported data type for table output"
+	if err.Error() != expectedMsg {
+		t.Errorf("Expected error message %s, got %s", expectedMsg, err.Error())
+	}
+}
+
+func TestPrintOrganizationDetails(t *testing.T) {
+	viper.Set("output", "table")
+	defer viper.Reset()
+
+	org := &types.Organization{
+		ID:        "org-1",
+		Name:      "Test Org",
+		Slug:      "test-org",
+		Billing:   &types.OrganizationBilling{Plan: "growth"},
+		CreatedAt: time.Date(2026, 1, 15, 9, 30, 0, 0, time.UTC),
+	}
+
+	output := captureOutput(func() {
+		if err := PrintOutput(org); err != nil {
+			t.Errorf("Expected no error, got %v", err)
+		}
+	})
+
+	for _, want := range []string{"org-1", "Test Org", "Slug: test-org", "Plan: growth", "2026-01-15 09:30:00"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("output does not contain %q: %s", want, output)
+		}
+	}
+}
+
+func TestPrintUserDetails(t *testing.T) {
+	viper.Set("output", "table")
+	defer viper.Reset()
+
+	withOrg := &types.User{ID: "u1", Email: "dev@example.test", Name: "Dev", Role: "admin",
+		OrganizationID: "org-id-1", Organization: &types.UserOrganization{ID: "org-id-1", Name: "Example Org"}}
+	out := captureOutput(func() {
+		if err := PrintOutput(withOrg); err != nil {
+			t.Error(err)
+		}
+	})
+	if !strings.Contains(out, "Organization: Example Org") || !strings.Contains(out, "dev@example.test") {
+		t.Errorf("output = %q, want email and organization name", out)
+	}
+
+	noOrg := &types.User{ID: "u1", Email: "dev@example.test", OrganizationID: "org-id-1"}
+	out = captureOutput(func() {
+		if err := PrintOutput(noOrg); err != nil {
+			t.Error(err)
+		}
+	})
+	if !strings.Contains(out, "Organization: org-id-1") {
+		t.Errorf("output = %q, want the organization_id when the name is missing", out)
+	}
+}
+
+// YAML keys are the API's JSON names, not yaml.v3's lowercased Go field names.
+func TestPrintOutputYAMLUsesJSONNames(t *testing.T) {
+	viper.Set("output", "yaml")
+	defer viper.Reset()
+
+	data, err := os.ReadFile("../apiclient/testdata/organization_current.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var org types.Organization
+	if err := json.Unmarshal(data, &org); err != nil {
+		t.Fatal(err)
+	}
+	org.Name = "60" // a string that looks like a number stays a string
+
+	output := captureOutput(func() {
+		if err := PrintOutput(&org); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, want := range []string{"created_at:", "required_approvals: 2", "max: null", "slot_limit: 10", `name: "60"`} {
+		if !strings.Contains(output, want) {
+			t.Errorf("YAML does not contain %q:\n%s", want, output)
+		}
+	}
+	if strings.Contains(output, "createdat") {
+		t.Errorf("YAML uses Go field names:\n%s", output)
+	}
+}
+
+// loadFixture decodes an API response fixture of internal/apiclient.
+func loadFixture(t *testing.T, name string, v any) {
+	t.Helper()
+	data, err := os.ReadFile("../apiclient/testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Each read type prints in table mode, single and as a list, from a real API shape.
+func TestPrintReadTypesTable(t *testing.T) {
+	viper.Set("output", "table")
+	defer viper.Reset()
+
+	var space types.Space
+	var stack types.Stack
+	var bundle types.Bundle
+	var run types.Run
+	var pool types.WorkerPool
+	loadFixture(t, "space.json", &space)
+	loadFixture(t, "stack.json", &stack)
+	loadFixture(t, "bundle.json", &bundle)
+	loadFixture(t, "run.json", &run)
+	loadFixture(t, "worker_pool.json", &pool)
+
+	cases := []struct {
+		name         string
+		single, list any
+		want         []string
+	}{
+		{"space", &space, []types.Space{space}, []string{"65f0c0ffee0000000000c001", "Production", "production"}},
+		{"stack", &stack, []types.Stack{stack}, []string{"network", "opentofu 1.8.0", "https://git.example.test/infra.git"}},
+		{"bundle", &bundle, []types.Bundle{bundle}, []string{"aws-credentials", "Shared AWS settings"}},
+		{"run", &run, []types.Run{run}, []string{"TRACKED", "AWAITING_APPROVAL", "2026-12-10 12:00:00"}},
+		{"worker pool", &pool, []types.WorkerPool{pool}, []string{"private-eu", "PRIVATE"}},
+	}
+	for _, c := range cases {
+		for _, data := range []any{c.single, c.list} {
+			output := captureOutput(func() {
+				if err := PrintOutput(data); err != nil {
+					t.Errorf("%s %T: %v", c.name, data, err)
+				}
+			})
+			for _, w := range c.want {
+				if !strings.Contains(output, w) {
+					t.Errorf("%s %T: output does not contain %q:\n%s", c.name, data, w, output)
+				}
+			}
+		}
+	}
+}
+
+func TestPrintStackBundlesTable(t *testing.T) {
+	viper.Set("output", "table")
+	defer viper.Reset()
+
+	data, err := os.ReadFile("../apiclient/testdata/stack_bundles_list.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wrapper struct {
+		Attachments  []types.StackBundle `json:"attachments"`
+		AutoAttached []types.StackBundle `json:"auto_attached"`
+	}
+	if err := json.Unmarshal(data, &wrapper); err != nil {
+		t.Fatal(err)
+	}
+	rows := append(wrapper.Attachments, wrapper.AutoAttached...)
+
+	output := captureOutput(func() {
+		if err := PrintOutput(rows); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, want := range []string{"SOURCE", "explicit", "auto", "team-defaults", "65f0c0ffee0000000000aa03"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("output does not contain %q:\n%s", want, output)
+		}
+	}
+}
+
+// An absent priority (auto row) is an empty cell; priority 0 prints 0.
+func TestPriorityCell(t *testing.T) {
+	zero, ten := 0, 10
+	if got := priorityCell(nil); got != "" {
+		t.Errorf("priorityCell(nil) = %q, want empty", got)
+	}
+	if got := priorityCell(&zero); got != "0" {
+		t.Errorf("priorityCell(0) = %q, want 0", got)
+	}
+	if got := priorityCell(&ten); got != "10" {
+		t.Errorf("priorityCell(10) = %q, want 10", got)
+	}
+}
+
+func TestCheckOutputFormat(t *testing.T) {
+	defer viper.Reset()
+	for _, f := range []string{"table", "json", "yaml"} {
+		viper.Set("output", f)
+		if err := CheckOutputFormat(); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+	for _, f := range []string{"typo", "JSON", ""} {
+		viper.Set("output", f)
+		if err := CheckOutputFormat(); err == nil {
+			t.Errorf("%q: want an error", f)
+		}
+	}
+}

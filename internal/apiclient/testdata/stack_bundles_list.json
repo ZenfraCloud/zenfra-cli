@@ -1,0 +1,35 @@
+{
+  "attachments": [
+    {
+      "id": "65f0c0ffee0000000000ab01",
+      "organization_id": "65f0c0ffee0000000000b001",
+      "stack_id": "65f0c0ffee0000000000d001",
+      "bundle_id": "65f0c0ffee0000000000aa01",
+      "source": "explicit",
+      "priority": 0,
+      "attached_at": "2026-06-01T10:00:00Z",
+      "attached_by": "65f0c0ffee0000000000a001"
+    },
+    {
+      "id": "65f0c0ffee0000000000ab02",
+      "organization_id": "65f0c0ffee0000000000b001",
+      "stack_id": "65f0c0ffee0000000000d001",
+      "bundle_id": "65f0c0ffee0000000000aa02",
+      "source": "explicit",
+      "priority": 10,
+      "attached_at": "2026-06-02T10:00:00Z",
+      "attached_by": "65f0c0ffee0000000000a001"
+    }
+  ],
+  "total": 2,
+  "auto_attached": [
+    {
+      "organization_id": "65f0c0ffee0000000000b001",
+      "stack_id": "65f0c0ffee0000000000d001",
+      "bundle_id": "65f0c0ffee0000000000aa03",
+      "source": "auto",
+      "bundle_slug": "team-defaults"
+    }
+  ],
+  "auto_match_count": 1
+}

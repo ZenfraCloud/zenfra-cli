@@ -1,0 +1,50 @@
+{
+  "spaces": [
+    {
+      "id": "65f0c0ffee0000000000c001",
+      "organization_id": "65f0c0ffee0000000000b001",
+      "name": "Production",
+      "slug": "production",
+      "description": "Production infrastructure",
+      "parent_id": "65f0c0ffee0000000000c000",
+      "depth": 1,
+      "ancestor_ids": [
+        "65f0c0ffee0000000000c000"
+      ],
+      "inherit_bundles": true,
+      "child_count": 0,
+      "created_by": "65f0c0ffee0000000000a001",
+      "created_at": "2026-02-01T10:00:00Z",
+      "updated_at": "2026-02-03T11:30:00.5Z",
+      "updated_by": "65f0c0ffee0000000000a001",
+      "stack_count": 3,
+      "last_activity_at": "2026-12-01T08:00:00Z",
+      "allowed_actions": [
+        "space.write"
+      ]
+    },
+    {
+      "id": "65f0c0ffee0000000000c002",
+      "organization_id": "65f0c0ffee0000000000b001",
+      "name": "Staging",
+      "slug": "staging",
+      "depth": 0,
+      "ancestor_ids": [],
+      "inherit_bundles": true,
+      "child_count": 0,
+      "created_by": "65f0c0ffee0000000000a001",
+      "created_at": "2026-02-01T10:00:00Z",
+      "updated_at": "2026-02-03T11:30:00.5Z",
+      "updated_by": "65f0c0ffee0000000000a001",
+      "stack_count": 0,
+      "allowed_actions": [
+        "space.write"
+      ]
+    }
+  ],
+  "pagination": {
+    "total": 2,
+    "limit": 100,
+    "offset": 0
+  }
+}

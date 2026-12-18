@@ -1,0 +1,21 @@
+{
+  "pool": {
+    "id": "65f0c0ffee0000000000e001",
+    "organization_id": "65f0c0ffee0000000000b001",
+    "name": "private-eu",
+    "pool_type": "PRIVATE",
+    "api_key_id": "wpk_0001",
+    "key_version": 1,
+    "active": true,
+    "active_workers_count": 2,
+    "capacity": {
+      "total_slots": 10,
+      "used_slots": 1,
+      "online_workers": 2
+    },
+    "created_at": "2026-05-01T07:00:00Z",
+    "updated_at": "2026-05-02T07:00:00Z",
+    "last_used_at": "2026-12-16T22:10:00Z"
+  },
+  "api_key": "synthetic-pool-key-0001"
+}

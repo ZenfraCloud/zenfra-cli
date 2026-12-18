@@ -1,0 +1,213 @@
+# Zenfra CLI
+
+A command-line interface for the Zenfra Infrastructure as Code platform.
+
+## Overview
+
+The Zenfra CLI manages spaces, stacks, configuration bundles, runs and worker
+pools through the Zenfra API (`https://api.zenfra.cloud`).
+
+## Installation
+
+### From Source
+```bash
+git clone https://github.com/ZenfraCloud/zenfra-cli.git
+cd zenfra-cli
+make build
+```
+
+### Pre-built Binaries
+There is no release yet. Install instructions for pre-built binaries come with
+the first release; until then, build from source.
+
+## Quick Start
+
+1. **Get an API key.** An organization Admin creates API keys in the Zenfra
+   web app under Organization > API Keys. A key acts as the user who created
+   it, within the key's role. Do not give your API key to a different person.
+
+2. **Log in**:
+   ```bash
+   zenfra login                 # hidden prompt for the key
+   zenfra login --token zenfra_...   # puts the key in your shell history
+   ```
+   `zenfra login` takes the key from `--token`, else from `ZENFRA_API_TOKEN`,
+   else from the prompt. It checks the key with the API, then stores it.
+
+3. **Check your status**:
+   ```bash
+   zenfra whoami
+   ```
+
+In CI, set `ZENFRA_API_TOKEN` instead of `zenfra login`. Every command uses
+`ZENFRA_API_TOKEN` when it is set, else the stored key.
+
+## Commands
+
+Syntax: `<...>` is a value that you give, `<a|b>` is one of these values,
+`[...]` is optional, and `...` after a flag means you can give it again.
+
+```text
+# Account
+zenfra login
+zenfra logout
+zenfra whoami
+zenfra organization current
+
+# Spaces (the API needs a parent space for each new space)
+zenfra space list
+zenfra space get <space-id>
+zenfra space create --name <name> --slug <slug> --parent-id <space-id> [--description <text>]
+zenfra space update <space-id> [--name <name>] [--description <text>]
+zenfra space delete <space-id> [--yes]
+
+# Stacks
+zenfra stack list [--space-id <space-id>]
+zenfra stack get <stack-id>
+zenfra stack list-bundles <stack-id>
+zenfra stack create --name <name> --space-id <space-id> --engine <terraform|opentofu> --engine-version <version>
+                    --git-repository <https-url> [--git-branch <branch>] [--git-path <dir>]
+                    [--slug <slug>] [--worker-pool-id <pool-id>]
+zenfra stack update <stack-id> [--name <name>] [--worker-pool-id <pool-id>]
+zenfra stack delete <stack-id> [--yes]
+zenfra stack attach-bundle <stack-id> --bundle-id <bundle-id>
+zenfra stack detach-bundle <stack-id> --bundle-id <bundle-id>
+
+# Configuration bundles (edit the bundle content in the web app)
+zenfra bundle list
+zenfra bundle get <bundle-id>
+zenfra bundle create --name <name> --slug <slug> [--description <text>]
+zenfra bundle update <bundle-id> --description <text>
+zenfra bundle delete <bundle-id> [--yes]
+
+# Runs
+zenfra run list [--stack-id <stack-id>]
+zenfra run get <run-id>
+zenfra run logs <run-id>
+zenfra run create --stack-id <stack-id> --type <TRACKED|PROPOSED|DESTROY|TASK> [--variable <KEY=VALUE>]...
+zenfra run approve <run-id>        (alias: zenfra run confirm <run-id>)
+zenfra run cancel <run-id> [--yes]
+
+# Worker pools
+zenfra worker-pool list
+zenfra worker-pool get <pool-id>
+zenfra worker-pool create --name <name>
+zenfra worker-pool update <pool-id> [--name <name>] [--active=false]
+zenfra worker-pool delete <pool-id> [--yes]
+
+# Local configuration
+zenfra config set api_url <url>
+zenfra config get api_url
+```
+
+- Run types: `TRACKED`, `PROPOSED` (alias `PLAN`), `DESTROY` and `TASK`.
+  `run create --type DESTROY` submits a destroy run with no confirmation
+  prompt. By default a destroy run needs no approval, so it can run as soon
+  as a worker takes it.
+- A stack created without `--worker-pool-id` has no worker pool. Public pool
+  execution is turned on in the web app only.
+- `run approve` records your approval. When the run needs more approvals,
+  the CLI shows "approval N of M recorded" and the run keeps waiting.
+- `space list`, `stack list`, `run list` and `bundle list` show only the first
+  page that the API returns: at most 100 spaces or stacks, 20 runs or 50
+  bundles. There are no paging flags yet.
+- `worker-pool create` prints the pool's API key once, on stdout. Store it
+  then: the API does not show it again.
+
+### Changed and removed flags and commands
+- Login takes an API key; email and password login was removed.
+- `run confirm` is now `run approve` (`confirm` stays as an alias).
+- `space create` needs `--slug` and `--parent-id`; `bundle create` needs
+  `--slug`; `stack create` needs `--engine` and `--engine-version`.
+- Removed: `run plan-output`, `run download-artifact`, `run create --git-ref`,
+  bundle `--type`, `--env` and `--file`, `bundle update --name` (a bundle
+  cannot be renamed from the CLI; `bundle update` needs `--description`),
+  `attach-bundle --priority`, stack
+  `--description` and the git flags of `stack update`, worker pool
+  `--description` and `--type`.
+
+## Global Flags
+
+- `--config string`: Config file path (default: `$HOME/.zenfra/config.yaml`)
+- `--output, -o string`: Output format: `table`, `json`, `yaml` (default: `table`)
+
+With `-o json` or `-o yaml`, stdout holds only the result. Messages and
+prompts go to stderr.
+
+## Configuration
+
+| Setting | Where |
+|---|---|
+| API endpoint | `ZENFRA_API_ENDPOINT`, else `api_url` in `~/.zenfra/config.yaml`, else `https://api.zenfra.cloud` |
+| API key | `ZENFRA_API_TOKEN`, else `~/.zenfra/credentials` |
+
+`~/.zenfra/credentials` holds the key and the endpoint it was checked with.
+The file is not encrypted: it has mode 0600 (on Windows, the access rules of
+your user profile folder). The stored key goes only to that endpoint, and
+never over plain HTTP except to localhost. Run `zenfra login` again after you
+change the endpoint.
+
+## Development
+
+### Prerequisites
+- Go 1.26 (see `go.mod`)
+- golangci-lint (for linting)
+
+### Building
+```bash
+make build          # Build binary
+make test           # Run tests
+make test-coverage  # Run tests with coverage report
+make lint           # Run linter
+make verify         # Run all checks
+make build-all      # Build for all platforms
+```
+
+### Contract tests
+The unit tests use API responses copied by hand. The contract tests in
+`contract/` run the built binary against a local Zenfra API that has fresh
+test data. [contract/README.md](contract/README.md) gives the variables that
+they need and the rules for a new test. `make contract` alone fails: the
+variables are missing.
+
+## Architecture
+
+- `cmd/`: Cobra command definitions
+- `internal/apiclient/`: HTTP client for the Zenfra API
+- `internal/auth/`: API key storage and lookup
+- `internal/config/`: Configuration management
+- `internal/formatters/`: Output formatting (table, JSON, YAML)
+- `internal/utils/`: Shared utilities and validation
+- `pkg/types/`: API request and response types
+- `contract/`: Contract tests against the real API (build tag `contract`)
+
+## Security
+
+- Do not give your API key to a different person: it acts as you.
+- The credentials file has mode 0600 and is not encrypted.
+- The delete commands and `run cancel` ask for confirmation; `--yes` skips
+  the prompt. `run create` asks nothing: `--type DESTROY` submits a destroy
+  run that a worker can start at once.
+- An API error never shows the key that the request sent: the CLI removes it.
+  A usage error repeats the arguments as you typed them, so give your key
+  with the prompt or `ZENFRA_API_TOKEN`, not as an argument.
+
+## Contributing
+
+1. Fork the repository
+2. Create a feature branch
+3. Make your changes
+4. Run `make verify` to ensure all checks pass
+5. Submit a pull request
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+To report a security problem, see [SECURITY.md](SECURITY.md).
+
+## Support
+
+- Documentation: [Zenfra Docs](https://docs.zenfra.cloud)
+- Issues: [GitHub Issues](https://github.com/ZenfraCloud/zenfra-cli/issues)
+- CLI Help: `zenfra help` or `zenfra <command> --help`
