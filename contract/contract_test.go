@@ -470,6 +470,7 @@ func TestStackVCSSource(t *testing.T) {
 		"--vcs-repository-id", seed.vcsRepositoryID, "--git-branch", "main", "--git-path", "")
 	out, _ = c.ok("stack", "get", id)
 	equal(t, "update to vcs: Source", field(t, out, "Source"), source)
+	equal(t, "update to vcs: Branch", field(t, out, "Branch"), "main")
 	equal(t, "update to vcs: Path", field(t, out, "Path"), "")
 
 	c.ok("stack", "delete", id, "--yes")
