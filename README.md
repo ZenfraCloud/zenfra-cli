@@ -16,61 +16,68 @@ The commands below download the latest release, check the binary against
 `checksums.txt`, install it as `zenfra` and show its version.
 
 <!-- install:start -->
-The binaries are not signed. If you download a binary with a browser, macOS
-and Windows show a security warning. A binary that you download with curl,
-as below, does not get the macOS quarantine flag, so macOS shows no warning.
+The binaries have no publisher signature. If you download one with a
+browser, macOS or Windows can warn you or block it when you open it. curl
+does not set the macOS quarantine flag on the files that it downloads.
 
 `uname -m` shows the architecture: `x86_64` is amd64, `arm64` or `aarch64` is
-arm64.
+arm64. Each block stops at the first command that fails.
 
 #### Linux (amd64)
 ```bash
-curl -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/zenfra-linux-amd64
-curl -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/checksums.txt
-grep ' zenfra-linux-amd64$' checksums.txt | sha256sum -c &&
-  sudo install -m 0755 zenfra-linux-amd64 /usr/local/bin/zenfra
-zenfra --version
+curl -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/zenfra-linux-amd64 &&
+  curl -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/checksums.txt &&
+  grep ' zenfra-linux-amd64$' checksums.txt | sha256sum -c &&
+  sudo install -m 0755 zenfra-linux-amd64 /usr/local/bin/zenfra &&
+  zenfra --version
 ```
 
 #### Linux (arm64)
 ```bash
-curl -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/zenfra-linux-arm64
-curl -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/checksums.txt
-grep ' zenfra-linux-arm64$' checksums.txt | sha256sum -c &&
-  sudo install -m 0755 zenfra-linux-arm64 /usr/local/bin/zenfra
-zenfra --version
+curl -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/zenfra-linux-arm64 &&
+  curl -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/checksums.txt &&
+  grep ' zenfra-linux-arm64$' checksums.txt | sha256sum -c &&
+  sudo install -m 0755 zenfra-linux-arm64 /usr/local/bin/zenfra &&
+  zenfra --version
 ```
 
 #### macOS (Apple silicon)
 ```bash
-curl -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/zenfra-darwin-arm64
-curl -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/checksums.txt
-grep ' zenfra-darwin-arm64$' checksums.txt | shasum -a 256 -c &&
+curl -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/zenfra-darwin-arm64 &&
+  curl -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/checksums.txt &&
+  grep ' zenfra-darwin-arm64$' checksums.txt | shasum -a 256 -c &&
   sudo mkdir -p /usr/local/bin &&
-  sudo install -m 0755 zenfra-darwin-arm64 /usr/local/bin/zenfra
-zenfra --version
+  sudo install -m 0755 zenfra-darwin-arm64 /usr/local/bin/zenfra &&
+  zenfra --version
 ```
 
 #### macOS (Intel)
 ```bash
-curl -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/zenfra-darwin-amd64
-curl -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/checksums.txt
-grep ' zenfra-darwin-amd64$' checksums.txt | shasum -a 256 -c &&
+curl -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/zenfra-darwin-amd64 &&
+  curl -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/checksums.txt &&
+  grep ' zenfra-darwin-amd64$' checksums.txt | shasum -a 256 -c &&
   sudo mkdir -p /usr/local/bin &&
-  sudo install -m 0755 zenfra-darwin-amd64 /usr/local/bin/zenfra
-zenfra --version
+  sudo install -m 0755 zenfra-darwin-amd64 /usr/local/bin/zenfra &&
+  zenfra --version
 ```
 
 #### Windows (amd64)
 In PowerShell:
 ```powershell
-curl.exe -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/zenfra-windows-amd64.exe
-curl.exe -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/checksums.txt
-$line = Select-String -Path checksums.txt -SimpleMatch ' zenfra-windows-amd64.exe'
-(Get-FileHash zenfra-windows-amd64.exe -Algorithm SHA256).Hash -eq $line.Line.Split(' ')[0]
+& {
+  curl.exe -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/zenfra-windows-amd64.exe
+  if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+  curl.exe -fLO https://github.com/ZenfraCloud/zenfra-cli/releases/latest/download/checksums.txt
+  if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+  $entry = @(Select-String -Path checksums.txt -Pattern ' zenfra-windows-amd64\.exe$')
+  if ($entry.Count -ne 1) { throw 'No checksum for zenfra-windows-amd64.exe' }
+  $hash = (Get-FileHash zenfra-windows-amd64.exe -Algorithm SHA256).Hash
+  if ($hash -ne $entry[0].Line.Split(' ')[0]) { throw 'Checksum mismatch' }
+  Move-Item -Force zenfra-windows-amd64.exe zenfra.exe
+  .\zenfra.exe --version
+}
 ```
-Continue only if the last command shows `True`. Then rename the file to
-`zenfra.exe`, move it to a folder in your `PATH`, and run `zenfra --version`.
+Then move `zenfra.exe` to a folder in your `PATH`.
 <!-- install:end -->
 
 ### From Source
