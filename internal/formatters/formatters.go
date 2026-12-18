@@ -156,7 +156,7 @@ func stackSource(stack *types.Stack) string {
 
 func printStacksTable(stacks []types.Stack) {
 	table := tablewriter.NewWriter(os.Stdout)
-	table.Header("ID", "Name", "Space ID", "IaC", "Source", "Created At")
+	table.Header("ID", "Name", "Space ID", "Engine", "Source", "Created At")
 	for i := range stacks {
 		stack := &stacks[i]
 		_ = table.Append([]string{stack.ID, stack.Name, stack.SpaceID, stack.IAC.Engine + " " + stack.IAC.Version,

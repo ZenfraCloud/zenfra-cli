@@ -266,6 +266,19 @@ func TestPrintReadTypesTable(t *testing.T) {
 	}
 }
 
+// The table library splits a mixed-case header such as "IaC" into "IA C".
+func TestPrintStacksTableEngineHeader(t *testing.T) {
+	viper.Set("output", "table")
+	defer viper.Reset()
+	var stack types.Stack
+	loadFixture(t, "stack.json", &stack)
+	output := captureOutput(func() { _ = PrintOutput([]types.Stack{stack}) })
+	header := strings.Split(output, "\n")[1]
+	if !strings.Contains(header, " ENGINE ") || strings.Contains(header, "IA C") {
+		t.Errorf("stack list header = %q, want an ENGINE column", header)
+	}
+}
+
 func TestPrintStackBundlesTable(t *testing.T) {
 	viper.Set("output", "table")
 	defer viper.Reset()
