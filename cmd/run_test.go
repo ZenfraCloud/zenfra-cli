@@ -143,7 +143,7 @@ func TestRunCancel(t *testing.T) {
 	}{
 		// grace_deadline is not the time the run stops, so the message prints no time.
 		{"requested", fixture(t, "run_cancel_requested.json"),
-			"Cancellation requested for run 65f0c0ffee0000000000f001. To see when it stops, run 'zenfra run get 65f0c0ffee0000000000f001'."},
+			"Cancellation requested for run 65f0c0ffee0000000000f001. To check its status, run 'zenfra run get 65f0c0ffee0000000000f001'."},
 		{"immediate", fixture(t, "run_cancel_immediate.json"), "cancelled"},
 		{"already cancelled", `{"run_id":"r1","status":"CANCELLING","action":"already_cancelled"}`, "Cancellation was already requested"},
 		{"already terminal", `{"run_id":"r1","status":"FINISHED","action":"already_terminal"}`, "already finished"},
@@ -210,13 +210,13 @@ func TestRunHasNoCommandsWithoutAPI(t *testing.T) {
 	}
 }
 
-// The worker does nothing for a TASK run yet, so the help must not promise a command.
+// The worker runs no custom command for a TASK run yet, so the help must not promise one.
 func TestRunCreateHelpSaysTaskIsReserved(t *testing.T) {
 	help := runCreateCmd.Long + runCreateCmd.Flags().Lookup("type").Usage
 	if strings.Contains(help, "run a command") {
 		t.Errorf("help promises that TASK runs a command:\n%s", help)
 	}
-	for _, want := range []string{"TASK      reserved: a TASK run does nothing yet", "TASK (reserved)"} {
+	for _, want := range []string{"TASK      reserved: custom task commands are not supported yet", "TASK (reserved)"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("help does not contain %q:\n%s", want, help)
 		}

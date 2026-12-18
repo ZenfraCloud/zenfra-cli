@@ -64,7 +64,7 @@ Run types:
   TRACKED   plan, wait for approval, then apply
   PROPOSED  plan only (PLAN is an alias)
   DESTROY   destroy the stack's resources
-  TASK      reserved: a TASK run does nothing yet`,
+  TASK      reserved: custom task commands are not supported yet`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		stackID, _ := cmd.Flags().GetString("stack-id")
 		runType, _ := cmd.Flags().GetString("type")
@@ -142,7 +142,7 @@ func cancelMessage(c *types.RunCancel) string {
 	case "cancel_requested":
 		// grace_deadline is not the time the run stops: the worker and the
 		// server decide that later, so no time is printed.
-		return fmt.Sprintf("Cancellation requested for run %s. To see when it stops, run 'zenfra run get %s'.", c.RunID, c.RunID)
+		return fmt.Sprintf("Cancellation requested for run %s. To check its status, run 'zenfra run get %s'.", c.RunID, c.RunID)
 	case "cancelled_immediately":
 		return fmt.Sprintf("Run %s cancelled.", c.RunID)
 	case "already_cancelled":
