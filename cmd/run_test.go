@@ -141,7 +141,9 @@ func TestRunCancel(t *testing.T) {
 	cases := []struct {
 		name, body, want string
 	}{
-		{"requested", fixture(t, "run_cancel_requested.json"), "Cancellation requested"},
+		// grace_deadline is not the time the run stops, so the message prints no time.
+		{"requested", fixture(t, "run_cancel_requested.json"),
+			"Cancellation requested for run 65f0c0ffee0000000000f001. To see when it stops, run 'zenfra run get 65f0c0ffee0000000000f001'."},
 		{"immediate", fixture(t, "run_cancel_immediate.json"), "cancelled"},
 		{"already cancelled", `{"run_id":"r1","status":"CANCELLING","action":"already_cancelled"}`, "Cancellation was already requested"},
 		{"already terminal", `{"run_id":"r1","status":"FINISHED","action":"already_terminal"}`, "already finished"},
@@ -155,6 +157,9 @@ func TestRunCancel(t *testing.T) {
 		decodeOnly(t, stdout)
 		if !strings.Contains(stderr, c.want) {
 			t.Errorf("%s: stderr = %q, want %q", c.name, stderr, c.want)
+		}
+		if strings.Contains(stderr, "2026-12-10T12:11:00Z") {
+			t.Errorf("%s: stderr = %q shows grace_deadline as a stop time", c.name, stderr)
 		}
 		reqs := api.Requests()
 		if len(reqs) != 2 || reqs[1].Method != "POST" || reqs[1].Path != "/api/v1/runs/65f0c0ffee0000000000f001/cancel" {

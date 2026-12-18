@@ -140,10 +140,9 @@ than one approval, the run applies after the last required approval.`,
 func cancelMessage(c *types.RunCancel) string {
 	switch c.Action {
 	case "cancel_requested":
-		if c.GraceDeadline != nil {
-			return fmt.Sprintf("Cancellation requested for run %s; the worker stops it by %s.", c.RunID, *c.GraceDeadline)
-		}
-		return fmt.Sprintf("Cancellation requested for run %s.", c.RunID)
+		// grace_deadline is not the time the run stops: the worker and the
+		// server decide that later, so no time is printed.
+		return fmt.Sprintf("Cancellation requested for run %s. To see when it stops, run 'zenfra run get %s'.", c.RunID, c.RunID)
 	case "cancelled_immediately":
 		return fmt.Sprintf("Run %s cancelled.", c.RunID)
 	case "already_cancelled":
