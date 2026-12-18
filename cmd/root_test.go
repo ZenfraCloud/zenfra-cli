@@ -47,10 +47,10 @@ func TestListNotesAFullPage(t *testing.T) {
 		pageSize int
 		note     string
 	}{
-		{[]string{"space", "list"}, "spaces", 100, "100 spaces"},
-		{[]string{"stack", "list"}, "stacks", 100, "100 stacks"},
-		{[]string{"bundle", "list"}, "bundles", 50, "50 bundles"},
-		{[]string{"run", "list"}, "runs", 20, "20 runs"},
+		{[]string{"space", "list"}, "spaces", 100, "first page (100 spaces)"},
+		{[]string{"stack", "list"}, "stacks", 100, "first page (100 stacks)"},
+		{[]string{"bundle", "list"}, "bundles", 50, "first page (50 bundles)"},
+		{[]string{"run", "list"}, "runs", 20, "first page (20 runs)"},
 	}
 	for _, c := range cases {
 		for _, n := range []int{c.pageSize - 1, c.pageSize} {

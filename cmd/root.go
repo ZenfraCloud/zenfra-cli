@@ -36,11 +36,11 @@ func Execute(version string) {
 }
 
 // noteFullPage tells on stderr that a list can be incomplete: the CLI reads
-// only the first page, and pageSize is the API's default page for that list.
+// only the first page, and pageSize is the API's default page size for that list.
 func noteFullPage(cmd *cobra.Command, n, pageSize int, items string) {
 	if n >= pageSize {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Note: the API sends at most %d %s in one page, so this list can be incomplete. "+
-			"The CLI has no paging; use the web app or the API to see more.\n", pageSize, items)
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Note: the CLI shows only the first page (%d %s), so this list can be incomplete. "+
+			"Use the web app or the API to see more.\n", pageSize, items)
 	}
 }
 
