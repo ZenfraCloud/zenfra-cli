@@ -1224,6 +1224,28 @@ func TestCreateStackBody(t *testing.T) {
 	}
 }
 
+// PUT /stacks/{id}/source takes {"source": ...} and answers the source and
+// the triggers, not a stack.
+func TestUpdateStackSource(t *testing.T) {
+	src := types.StackSource{Type: "vcs", VCS: &types.StackSourceVCS{Provider: "gitlab", IntegrationID: "a101",
+		RepositoryID: "a201", Ref: types.StackSourceRef{Type: "branch", Name: "release"}, Path: "infra"}}
+	var got recorded
+	updated, err := recordServer(t, "stack_source_update.json", &got).UpdateStackSource("d1", &src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.method != "PUT" || got.path != "/api/v1/stacks/d1/source" {
+		t.Errorf("request %s %s", got.method, got.path)
+	}
+	sameJSON(t, "body", `{"source":{"type":"vcs","vcs":{"provider":"gitlab","integration_id":"a101",
+		"repository_id":"a201","ref":{"type":"branch","name":"release"},"path":"infra"}}}`, json.RawMessage(got.body))
+	if updated.Source.VCS == nil || updated.Source.VCS.RepositoryID != "65f0c0ffee0000000000a201" ||
+		!updated.Triggers.OnPush.Enabled || updated.Triggers.OnPullRequest.Enabled {
+		t.Errorf("updated = %+v", updated)
+	}
+	sameJSON(t, "answer", readFixture(t, "stack_source_update.json"), updated)
+}
+
 // The bodies and answers are those of POST /worker-pools and
 // PATCH /worker-pools/{id}.
 func TestCreateWorkerPool(t *testing.T) {

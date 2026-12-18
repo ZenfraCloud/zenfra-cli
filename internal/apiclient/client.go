@@ -476,6 +476,22 @@ func (c *Client) UpdateStack(id string, req *types.UpdateStackRequest) (*types.S
 	return &stack, nil
 }
 
+// UpdateStackSource replaces the source of a stack through
+// PUT /stacks/{id}/source, which needs Write on the stack's space, not Admin.
+func (c *Client) UpdateStackSource(id string, src *types.StackSource) (*types.StackSourceUpdate, error) {
+	data, err := c.DoRequest("PUT", fmt.Sprintf("/api/v1/stacks/%s/source", id), map[string]*types.StackSource{"source": src})
+	if err != nil {
+		return nil, err
+	}
+
+	var updated types.StackSourceUpdate
+	if err := json.Unmarshal(data, &updated); err != nil {
+		return nil, fmt.Errorf("failed to parse stack source response: %w", err)
+	}
+
+	return &updated, nil
+}
+
 func (c *Client) DeleteStack(id string) error {
 	_, err := c.DoRequest("DELETE", fmt.Sprintf("/api/v1/stacks/%s", id), nil)
 	return err

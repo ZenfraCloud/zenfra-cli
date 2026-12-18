@@ -186,7 +186,9 @@ zenfra config get api_url
   provider and integration ID; `vcs-integration list-repositories` shows the
   repository IDs. `stack create` uses the branch `main` and the repository
   root unless you give `--git-branch` and `--git-path`; `stack update` keeps
-  the branch and path you do not give.
+  the branch and path you do not give. A `stack update` that changes only the
+  source needs an API key with at least the Write role; `stack create` and a
+  `stack update` with `--name` or `--worker-pool-id` need the Admin role.
 - `run approve` records your approval. When the run needs more approvals,
   the CLI shows "approval N of M recorded" and the run keeps waiting.
 - `space list`, `stack list`, `run list` and `bundle list` show only the first

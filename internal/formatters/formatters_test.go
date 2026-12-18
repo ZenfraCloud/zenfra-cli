@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -361,6 +362,53 @@ func TestCheckOutputFormat(t *testing.T) {
 
 // A vcs source shows the provider and the repository ID (the stack has no
 // repository name), its integration, branch and path.
+// The answer of a source update has no stack ID or name: the table shows the
+// source and the triggers, -o json the answer as it came.
+func TestPrintStackSourceUpdate(t *testing.T) {
+	viper.Set("output", "table")
+	defer viper.Reset()
+	var updated types.StackSourceUpdate
+	loadFixture(t, "stack_source_update.json", &updated)
+
+	detail := captureOutput(func() {
+		if err := PrintOutput(&updated); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, want := range []string{
+		"Source: gitlab 65f0c0ffee0000000000a201\n",
+		"Integration ID: 65f0c0ffee0000000000a101\n",
+		"Repository ID: 65f0c0ffee0000000000a201\n",
+		"Branch: release\n",
+		"Path: infra\n",
+		"Runs on Push: true\n",
+		"Pull Request Plans: false\n",
+	} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("source update does not contain %q:\n%s", want, detail)
+		}
+	}
+	if strings.Contains(detail, "Name:") || strings.Contains(detail, "ID: \n") {
+		t.Errorf("source update prints stack fields it does not have:\n%s", detail)
+	}
+
+	viper.Set("output", "json")
+	out := captureOutput(func() {
+		if err := PrintOutput(&updated); err != nil {
+			t.Error(err)
+		}
+	})
+	data, err := os.ReadFile("../apiclient/testdata/stack_source_update.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want, got any
+	_ = json.Unmarshal(data, &want)
+	if err := json.Unmarshal([]byte(out), &got); err != nil || !reflect.DeepEqual(want, got) {
+		t.Errorf("-o json = %s, want the API answer", out)
+	}
+}
+
 func TestPrintStackVCSSource(t *testing.T) {
 	viper.Set("output", "table")
 	defer viper.Reset()

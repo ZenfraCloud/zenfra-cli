@@ -40,6 +40,15 @@ func (s *Stack) UnmarshalJSON(b []byte) error {
 }
 func (s Stack) MarshalJSON() ([]byte, error) { type plain Stack; return encodeKept(s.raw, plain(s)) }
 
+func (u *StackSourceUpdate) UnmarshalJSON(b []byte) error {
+	type plain StackSourceUpdate
+	return decodeKeeping(b, (*plain)(u), &u.raw)
+}
+func (u StackSourceUpdate) MarshalJSON() ([]byte, error) {
+	type plain StackSourceUpdate
+	return encodeKept(u.raw, plain(u))
+}
+
 func (b *Bundle) UnmarshalJSON(d []byte) error {
 	type plain Bundle
 	return decodeKeeping(d, (*plain)(b), &b.raw)

@@ -219,7 +219,9 @@ integration (--vcs-provider, --vcs-integration-id and --vcs-repository-id
 together). --git-branch and --git-path change the branch and the path within
 the repository (--git-path "" is the repository root); the source keeps what
 you do not give. A change to a Git repository URL turns off the stack's runs on
-push and its pull request plans.`,
+push and its pull request plans.
+A change of the source alone needs an API key with at least the Write role;
+a change with --name or --worker-pool-id needs the Admin role.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		f := cmd.Flags()
@@ -258,6 +260,18 @@ push and its pull request plans.`,
 				return err
 			}
 			req.Source = src
+		}
+		// One request, never two: the general update writes every field in one
+		// write, and a refusal is not tried again through the other route.
+		if req.Name == nil && req.WorkerPoolID == nil {
+			// A source-only change takes the source route, which needs Write
+			// on the stack's space; the general update needs Admin.
+			updated, err := client.UpdateStackSource(args[0], req.Source)
+			if err != nil {
+				return fmt.Errorf("failed to update stack source: %w", err)
+			}
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Source of stack '%s' updated successfully!\n", args[0])
+			return formatters.PrintOutput(updated)
 		}
 		stack, err := client.UpdateStack(args[0], req)
 		if err != nil {

@@ -112,6 +112,25 @@ type Stack struct {
 	raw             json.RawMessage // the API object, for -o json/yaml
 }
 
+// StackSourceUpdate is the answer of PUT /stacks/{id}/source: the source and
+// the triggers after the write. It has no stack ID or name.
+type StackSourceUpdate struct {
+	Source   StackSource     `json:"source"`
+	Triggers StackTriggers   `json:"triggers"`
+	raw      json.RawMessage // the API object, for -o json/yaml
+}
+
+// StackTriggers are the events that start runs of a stack.
+type StackTriggers struct {
+	OnPush struct {
+		Enabled bool     `json:"enabled"`
+		Paths   []string `json:"paths,omitempty"`
+	} `json:"on_push"`
+	OnPullRequest struct {
+		Enabled bool `json:"enabled"`
+	} `json:"on_pull_request"`
+}
+
 // StackSource is the source of a stack: type raw_git or vcs, with that arm set.
 type StackSource struct {
 	Type   string             `json:"type"`
