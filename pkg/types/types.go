@@ -112,10 +112,11 @@ type Stack struct {
 	raw             json.RawMessage // the API object, for -o json/yaml
 }
 
-// StackSource is the source of a stack; the CLI reads only raw_git.
+// StackSource is the source of a stack: type raw_git or vcs, with that arm set.
 type StackSource struct {
 	Type   string             `json:"type"`
 	RawGit *StackSourceRawGit `json:"raw_git,omitempty"`
+	VCS    *StackSourceVCS    `json:"vcs,omitempty"`
 }
 
 // StackSourceRawGit is a raw git source: a repository URL and a ref.
@@ -125,7 +126,17 @@ type StackSourceRawGit struct {
 	Path string         `json:"path,omitempty"`
 }
 
-// StackSourceRef is the ref of a raw git source; type is "branch".
+// StackSourceVCS is a source through a VCS integration: a repository of
+// that integration and a ref. The server checks that they match.
+type StackSourceVCS struct {
+	Provider      string         `json:"provider"`
+	IntegrationID string         `json:"integration_id"`
+	RepositoryID  string         `json:"repository_id"`
+	Ref           StackSourceRef `json:"ref"`
+	Path          string         `json:"path,omitempty"`
+}
+
+// StackSourceRef is the ref of a source; type is "branch".
 type StackSourceRef struct {
 	Type string `json:"type"`
 	Name string `json:"name"`

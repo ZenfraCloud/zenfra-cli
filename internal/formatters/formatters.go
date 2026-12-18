@@ -146,10 +146,15 @@ func printSpaceDetails(space *types.Space) {
 	fmt.Printf("Updated At: %s\n", space.UpdatedAt.Format(timeFormat))
 }
 
-// stackSource is the repository URL of a raw git source, else the source type.
+// stackSource is the repository URL of a raw git source, the provider and
+// repository ID of a vcs source (the stack has no repository name), else the
+// source type.
 func stackSource(stack *types.Stack) string {
-	if stack.Source.RawGit != nil {
-		return stack.Source.RawGit.URL
+	switch src := stack.Source; {
+	case src.RawGit != nil:
+		return src.RawGit.URL
+	case src.VCS != nil:
+		return src.VCS.Provider + " " + src.VCS.RepositoryID
 	}
 	return stack.Source.Type
 }
@@ -181,6 +186,12 @@ func printStackDetails(stack *types.Stack) {
 	if raw := stack.Source.RawGit; raw != nil {
 		fmt.Printf("Branch: %s\n", raw.Ref.Name)
 		fmt.Printf("Path: %s\n", raw.Path)
+	}
+	if vcs := stack.Source.VCS; vcs != nil {
+		fmt.Printf("Integration ID: %s\n", vcs.IntegrationID)
+		fmt.Printf("Repository ID: %s\n", vcs.RepositoryID)
+		fmt.Printf("Branch: %s\n", vcs.Ref.Name)
+		fmt.Printf("Path: %s\n", vcs.Path)
 	}
 	fmt.Printf("Created At: %s\n", stack.CreatedAt.Format(timeFormat))
 	fmt.Printf("Updated At: %s\n", stack.UpdatedAt.Format(timeFormat))

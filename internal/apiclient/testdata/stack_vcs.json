@@ -1,0 +1,24 @@
+{
+  "id": "65f0c0ffee0000000000d002",
+  "organization_id": "65f0c0ffee0000000000b001",
+  "space_id": "65f0c0ffee0000000000c001",
+  "name": "network-vcs",
+  "slug": "network-vcs",
+  "allow_public_pool": false,
+  "iac": {"engine": "terraform", "version": "1.9.0"},
+  "source": {
+    "type": "vcs",
+    "vcs": {
+      "provider": "gitlab",
+      "integration_id": "65f0c0ffee0000000000a101",
+      "repository_id": "65f0c0ffee0000000000a201",
+      "ref": {"type": "branch", "name": "release"},
+      "path": "infra",
+      "last_validated_at": "2026-03-02T09:00:00Z"
+    }
+  },
+  "triggers": {"on_push": {"enabled": true, "paths": []}, "on_pull_request": {"enabled": false}},
+  "lock_version": 1,
+  "created_at": "2026-03-01T09:00:00Z",
+  "updated_at": "2026-03-02T09:00:00Z"
+}

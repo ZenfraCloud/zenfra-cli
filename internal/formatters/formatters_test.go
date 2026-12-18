@@ -358,3 +358,59 @@ func TestCheckOutputFormat(t *testing.T) {
 		}
 	}
 }
+
+// A vcs source shows the provider and the repository ID (the stack has no
+// repository name), its integration, branch and path.
+func TestPrintStackVCSSource(t *testing.T) {
+	viper.Set("output", "table")
+	defer viper.Reset()
+	var stack types.Stack
+	loadFixture(t, "stack_vcs.json", &stack)
+
+	detail := captureOutput(func() {
+		if err := PrintOutput(&stack); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, want := range []string{
+		"Source: gitlab 65f0c0ffee0000000000a201\n",
+		"Integration ID: 65f0c0ffee0000000000a101\n",
+		"Repository ID: 65f0c0ffee0000000000a201\n",
+		"Branch: release\n",
+		"Path: infra\n",
+	} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("stack get does not contain %q:\n%s", want, detail)
+		}
+	}
+
+	list := captureOutput(func() {
+		if err := PrintOutput([]types.Stack{stack}); err != nil {
+			t.Error(err)
+		}
+	})
+	if !strings.Contains(list, "gitlab 65f0c0ffee0000000000a201") {
+		t.Errorf("stack list does not show the vcs source:\n%s", list)
+	}
+}
+
+// A raw git source keeps its lines and has no vcs lines.
+func TestPrintStackRawGitSource(t *testing.T) {
+	viper.Set("output", "table")
+	defer viper.Reset()
+	var stack types.Stack
+	loadFixture(t, "stack.json", &stack)
+	detail := captureOutput(func() {
+		if err := PrintOutput(&stack); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, want := range []string{"Source: https://git.example.test/infra.git\n", "Branch: main\n", "Path: network\n"} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("stack get does not contain %q:\n%s", want, detail)
+		}
+	}
+	if strings.Contains(detail, "Repository ID") {
+		t.Errorf("a raw git stack shows a vcs line:\n%s", detail)
+	}
+}
