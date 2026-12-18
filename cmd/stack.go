@@ -176,10 +176,12 @@ func updatedSource(cmd *cobra.Command, client *apiclient.Client, stackID string)
 	cur := stack.Source
 	var ref types.StackSourceRef
 	var curPath string
+	// Keep only a source whose type names its one arm, so a write never
+	// changes the type of a source the CLI does not know.
 	switch {
-	case cur.RawGit != nil:
+	case cur.Type == "raw_git" && cur.RawGit != nil && cur.VCS == nil:
 		ref, curPath = cur.RawGit.Ref, cur.RawGit.Path
-	case cur.VCS != nil:
+	case cur.Type == "vcs" && cur.VCS != nil && cur.RawGit == nil:
 		ref, curPath = cur.VCS.Ref, cur.VCS.Path
 	default:
 		return nil, fmt.Errorf("stack %s has a source of type %q: give --git-repository or the --vcs-* flags, with --git-branch and --git-path", stackID, cur.Type)

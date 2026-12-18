@@ -306,6 +306,11 @@ func TestStackUpdateSourceReadRefusals(t *testing.T) {
 	}{
 		{"failed GET", http.StatusNotFound, `{"error":"not_found","message":"stack not found"}`, "stack not found"},
 		{"unknown source type", http.StatusOK, `{"id":"d1","source":{"type":"s3_bucket"}}`, "give --git-repository or the --vcs-* flags"},
+		{"type and arm differ", http.StatusOK, `{"id":"d1","source":{"type":"s3_bucket","raw_git":` +
+			`{"url":"https://git.example.test/infra.git","ref":{"type":"branch","name":"main"}}}}`, "give --git-repository or the --vcs-* flags"},
+		{"two arms", http.StatusOK, `{"id":"d1","source":{"type":"vcs","raw_git":{"url":"https://git.example.test/infra.git"},` +
+			`"vcs":{"provider":"gitlab","integration_id":"a1","repository_id":"a2","ref":{"type":"branch","name":"main"}}}}`,
+			"give --git-repository or the --vcs-* flags"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			api := stackAPI(t, c.status, c.current)
