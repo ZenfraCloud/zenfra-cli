@@ -132,7 +132,8 @@ zenfra space delete <space-id> [--yes]
 zenfra stack list [--space-id <space-id>]
 zenfra stack get <stack-id>
 zenfra stack list-bundles <stack-id>
-zenfra stack create --name <name> --space-id <space-id> --engine <terraform|opentofu> --engine-version <version>
+zenfra stack create --state-mode <managed|external> --name <name> --space-id <space-id>
+                    --engine <terraform|opentofu> --engine-version <version>
                     (--git-repository <https-url> |
                      --vcs-provider <provider> --vcs-integration-id <id> --vcs-repository-id <id>)
                     [--git-branch <branch>] [--git-path <dir>] [--slug <slug>] [--worker-pool-id <pool-id>]
@@ -179,6 +180,18 @@ zenfra config get api_url
   `run create --type DESTROY` submits a destroy run with no confirmation
   prompt. By default a destroy run needs no approval, so it can run as soon
   as a worker takes it.
+- `stack create --state-mode` says who owns the Terraform state. It has no
+  default. `managed`: Zenfra stores and locks the state, and the code
+  declares no backend block. `external`: the code declares its own
+  `backend "s3"` block, and Zenfra never reads or writes the state. The mode
+  cannot be changed after the stack is created: to use the other mode,
+  create a new stack; Zenfra does not move existing state to it. `stack get`
+  shows the mode.
+- After the create, `stack create` checks the mode that the API reports. When
+  it is not the requested mode, the command exits with status 1 and prints
+  nothing on stdout; stderr gives the stack ID and tells you not to run the
+  stack. A script checks the exit status of `stack create` before it reads
+  its output.
 - A stack created without `--worker-pool-id` has no worker pool. Public pool
   execution is turned on in the web app only.
 - A stack's source is a Git repository URL or a repository of a VCS
@@ -203,6 +216,7 @@ zenfra config get api_url
 - `run confirm` is now `run approve` (`confirm` stays as an alias).
 - `space create` needs `--slug` and `--parent-id`; `bundle create` needs
   `--slug`; `stack create` needs `--engine` and `--engine-version`.
+- From v0.2.0, `stack create` needs `--state-mode` (`managed` or `external`).
 - Removed: `run plan-output`, `run download-artifact`, `run create --git-ref`,
   bundle `--type`, `--env` and `--file`, `bundle update --name` (a bundle
   cannot be renamed from the CLI; `bundle update` needs `--description`),

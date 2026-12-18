@@ -83,6 +83,7 @@ func testEnv(t *testing.T, endpoint string) string {
 
 // resetFlags puts every flag back to its default: cobra keeps flag values between Execute calls.
 func resetFlags(c *cobra.Command) {
+	c.SilenceUsage = false // stack create sets it on a state mode mismatch
 	reset := func(f *pflag.Flag) {
 		if sv, ok := f.Value.(pflag.SliceValue); ok {
 			_ = sv.Replace(nil)

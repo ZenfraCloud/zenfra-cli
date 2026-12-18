@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -12,14 +13,14 @@ import (
 
 func TestStackCreate(t *testing.T) {
 	api := writeAPI(t, fixture(t, "stack.json"))
-	_, _, err := runCLI(t, "stack", "create", "--name", "network", "--space-id", "c1",
+	_, _, err := runCLI(t, "stack", "create", "--state-mode", "managed", "--name", "network", "--space-id", "c1",
 		"--engine", "opentofu", "--engine-version", "1.8.0", "--git-repository", "https://git.example.test/infra.git",
 		"--git-path", "network")
 	if err != nil {
 		t.Fatal(err)
 	}
 	oneRequest(t, api, "POST", "/api/v1/stacks", map[string]any{
-		"space_id": "c1", "name": "network",
+		"space_id": "c1", "name": "network", "state_management": map[string]any{"mode": "managed"},
 		"iac": map[string]any{"engine": "opentofu", "version": "1.8.0"},
 		"source": map[string]any{"type": "raw_git", "raw_git": map[string]any{
 			"url": "https://git.example.test/infra.git", "path": "network",
@@ -30,7 +31,7 @@ func TestStackCreate(t *testing.T) {
 
 func TestStackCreateSlugPoolBranch(t *testing.T) {
 	api := writeAPI(t, fixture(t, "stack.json"))
-	_, _, err := runCLI(t, "stack", "create", "--name", "network", "--space-id", "c1", "--slug", "net",
+	_, _, err := runCLI(t, "stack", "create", "--state-mode", "managed", "--name", "network", "--space-id", "c1", "--slug", "net",
 		"--worker-pool-id", "e1", "--engine", "terraform", "--engine-version", "1.9.0",
 		"--git-repository", "https://git.example.test/infra.git", "--git-branch", "release")
 	if err != nil {
@@ -38,6 +39,7 @@ func TestStackCreateSlugPoolBranch(t *testing.T) {
 	}
 	oneRequest(t, api, "POST", "/api/v1/stacks", map[string]any{
 		"space_id": "c1", "name": "network", "slug": "net", "worker_pool_id": "e1",
+		"state_management": map[string]any{"mode": "managed"},
 		"iac": map[string]any{"engine": "terraform", "version": "1.9.0"},
 		"source": map[string]any{"type": "raw_git", "raw_git": map[string]any{
 			"url": "https://git.example.test/infra.git", "ref": map[string]any{"type": "branch", "name": "release"},
@@ -46,7 +48,7 @@ func TestStackCreateSlugPoolBranch(t *testing.T) {
 }
 
 func TestStackCreateNeedsEngine(t *testing.T) {
-	base := []string{"stack", "create", "--name", "n", "--space-id", "c1", "--git-repository", "https://git.example.test/r.git"}
+	base := []string{"stack", "create", "--state-mode", "managed", "--name", "n", "--space-id", "c1", "--git-repository", "https://git.example.test/r.git"}
 	for _, c := range []struct {
 		args []string
 		want string
@@ -62,7 +64,7 @@ func TestStackCreateNeedsEngine(t *testing.T) {
 
 func TestStackCreateRemovedDescription(t *testing.T) {
 	api := writeAPI(t, fixture(t, "stack.json"))
-	_, _, err := runCLI(t, "stack", "create", "--name", "n", "--space-id", "c1", "--engine", "opentofu",
+	_, _, err := runCLI(t, "stack", "create", "--state-mode", "managed", "--name", "n", "--space-id", "c1", "--engine", "opentofu",
 		"--engine-version", "1.8.0", "--git-repository", "https://git.example.test/r.git", "--description", "x")
 	noRequest(t, api, err, "unknown flag: --description")
 }
@@ -70,13 +72,145 @@ func TestStackCreateRemovedDescription(t *testing.T) {
 // The server validates the repository URL; the CLI sends it and shows the API error.
 func TestStackCreateSendsURLUnchecked(t *testing.T) {
 	api := writeAPI(t, fixture(t, "stack.json"))
-	if _, _, err := runCLI(t, "stack", "create", "--name", "n", "--space-id", "c1", "--engine", "opentofu",
+	if _, _, err := runCLI(t, "stack", "create", "--state-mode", "managed", "--name", "n", "--space-id", "c1", "--engine", "opentofu",
 		"--engine-version", "1.8.0", "--git-repository", "git@git.example.test:org/r.git"); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(api.Requests()); n != 1 {
 		t.Errorf("sent %d requests, want 1", n)
 	}
+}
+
+// Each mode is sent as given, in a state_management block, in one POST.
+func TestStackCreateStateMode(t *testing.T) {
+	for mode, answer := range map[string]string{"managed": "stack.json", "external": "stack_external.json"} {
+		api := writeAPI(t, fixture(t, answer))
+		if _, _, err := runCLI(t, "stack", "create", "--state-mode", mode, "--name", "network", "--space-id", "c1",
+			"--engine", "opentofu", "--engine-version", "1.8.0", "--git-repository", "https://git.example.test/infra.git"); err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		oneRequest(t, api, "POST", "/api/v1/stacks", map[string]any{
+			"space_id": "c1", "name": "network", "state_management": map[string]any{"mode": mode},
+			"iac": map[string]any{"engine": "opentofu", "version": "1.8.0"},
+			"source": map[string]any{"type": "raw_git", "raw_git": map[string]any{
+				"url": "https://git.example.test/infra.git", "ref": map[string]any{"type": "branch", "name": "main"},
+			}},
+		})
+	}
+}
+
+// --state-mode has no default and takes exactly managed or external: a
+// missing flag and any other value get the same message, before any request.
+func TestStackCreateRefusesStateMode(t *testing.T) {
+	base := []string{"stack", "create", "--name", "n", "--space-id", "c1", "--engine", "opentofu",
+		"--engine-version", "1.8.0", "--git-repository", "https://git.example.test/r.git"}
+	for _, extra := range [][]string{nil, {"--state-mode", ""}, {"--state-mode", "  "}, {"--state-mode", " external"},
+		{"--state-mode", "External"}, {"--state-mode", "hybrid"}} {
+		api := writeAPI(t, fixture(t, "stack.json"))
+		_, _, err := runCLI(t, append(append([]string{}, base...), extra...)...)
+		noRequest(t, api, err, "--state-mode must be managed or external")
+		for _, want := range []string{"Zenfra stores and locks the Terraform state", `own backend "s3" block`} {
+			if err != nil && !strings.Contains(err.Error(), want) {
+				t.Errorf("%q: err = %v, want %q", extra, err, want)
+			}
+		}
+	}
+}
+
+// stackAnswer is the stack.json answer with a state_management block, or
+// without one (the legacy answer) when block is "".
+func stackAnswer(t *testing.T, block string) string {
+	t.Helper()
+	answer := fixture(t, "stack.json")
+	if block == "" {
+		return answer
+	}
+	return `{"state_management": ` + block + `,` + strings.TrimPrefix(strings.TrimSpace(answer), "{")
+}
+
+// createWithMode runs stack create with --state-mode mode and the output format.
+func createWithMode(t *testing.T, mode, format string) (stdout, stderr string, err error) {
+	t.Helper()
+	return runCLI(t, "stack", "create", "--state-mode", mode, "--name", "network", "--space-id", "c1",
+		"--engine", "opentofu", "--engine-version", "1.8.0", "--git-repository", "https://git.example.test/infra.git",
+		"-o", format)
+}
+
+// The mode in the answer matches the requested one; no block is managed.
+func TestStackCreateChecksStateModeMatch(t *testing.T) {
+	for _, c := range []struct{ mode, block string }{
+		{"managed", `{"mode": "managed"}`}, {"external", `{"mode": "external"}`}, {"managed", ""},
+	} {
+		api := writeAPI(t, stackAnswer(t, c.block))
+		stdout, stderr, err := createWithMode(t, c.mode, "table")
+		if err != nil || !strings.Contains(stdout, "65f0c0ffee0000000000d001") || !strings.Contains(stderr, "created successfully") {
+			t.Errorf("%s with block %s: err = %v, stdout %q, stderr %q", c.mode, c.block, err, stdout, stderr)
+		}
+		if n := len(api.Requests()); n != 1 {
+			t.Errorf("%s with block %s: sent %d requests, want 1", c.mode, c.block, n)
+		}
+	}
+}
+
+// Another mode in the answer fails the command: nothing on stdout in any
+// format, the stack ID, both modes and "do not run it" on stderr, no usage,
+// and no request after the POST (no delete, no retry).
+func TestStackCreateChecksStateModeMismatch(t *testing.T) {
+	for _, c := range []struct{ mode, block, got string }{
+		{"external", "", "managed"},
+		{"external", `{"mode": "managed"}`, "managed"},
+		{"managed", `{"mode": "external"}`, "external"},
+		{"managed", `{}`, ""},
+		{"managed", `{"mode": ""}`, ""},
+		{"external", `{"mode": "hybrid"}`, "hybrid"},
+	} {
+		for _, format := range []string{"table", "json", "yaml"} {
+			name := c.mode + " with block " + c.block + " -o " + format
+			api := writeAPI(t, stackAnswer(t, c.block))
+			stdout, stderr, err := createWithMode(t, c.mode, format)
+			if err == nil {
+				t.Errorf("%s: no error", name)
+			}
+			if reqs := api.Requests(); len(reqs) != 1 || reqs[0].Method != "POST" || reqs[0].Path != "/api/v1/stacks" {
+				t.Errorf("%s: requests = %+v, want one POST /api/v1/stacks", name, reqs)
+			}
+			if stdout != "" {
+				t.Errorf("%s: stdout = %q, want nothing", name, stdout)
+			}
+			for _, want := range []string{"65f0c0ffee0000000000d001", fmt.Sprintf("%q", c.mode), fmt.Sprintf("%q", c.got),
+				"Do not run it", "zenfra stack delete 65f0c0ffee0000000000d001"} {
+				if !strings.Contains(stderr, want) {
+					t.Errorf("%s: stderr = %q, want %q", name, stderr, want)
+				}
+			}
+			for _, unwanted := range []string{"created successfully", "Usage:"} {
+				if strings.Contains(stderr, unwanted) {
+					t.Errorf("%s: stderr = %q, has %q", name, stderr, unwanted)
+				}
+			}
+		}
+	}
+}
+
+func TestStackGetStateMode(t *testing.T) {
+	api := writeAPI(t, fixture(t, "stack_external.json"))
+	stdout, _, err := runCLI(t, "stack", "get", "65f0c0ffee0000000000d001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout, "\nState Mode: external\n") {
+		t.Errorf("stdout = %q, want State Mode: external", stdout)
+	}
+	if reqs := api.Requests(); len(reqs) != 1 || reqs[0].Method != "GET" {
+		t.Errorf("requests = %+v, want one GET", reqs)
+	}
+}
+
+// The state mode is fixed at creation: stack update has no flag for it.
+func TestStackUpdateHasNoStateMode(t *testing.T) {
+	api := writeAPI(t, fixture(t, "stack.json"))
+	_, _, err := runCLI(t, "stack", "update", "65f0c0ffee0000000000d001", "--state-mode", "external")
+	noRequest(t, api, err, "unknown flag: --state-mode")
 }
 
 func TestStackUpdate(t *testing.T) {
@@ -132,7 +266,7 @@ func TestStackCreateRefusesBlankRequired(t *testing.T) {
 		"--engine-version": "1.8.0", "--git-repository": "https://git.example.test/r.git"}
 	for blank := range valid {
 		for _, value := range []string{"", "  "} {
-			args := []string{"stack", "create"}
+			args := []string{"stack", "create", "--state-mode", "managed"}
 			for flag, v := range valid {
 				if flag == blank {
 					v = value
@@ -152,13 +286,13 @@ var vcsFlags = []string{"--vcs-provider", "gitlab",
 
 func TestStackCreateVCS(t *testing.T) {
 	api := writeAPI(t, fixture(t, "stack_vcs.json"))
-	args := append([]string{"stack", "create", "--name", "network-vcs", "--space-id", "c1",
+	args := append([]string{"stack", "create", "--state-mode", "managed", "--name", "network-vcs", "--space-id", "c1",
 		"--engine", "terraform", "--engine-version", "1.9.0", "--git-path", "infra"}, vcsFlags...)
 	if _, _, err := runCLI(t, args...); err != nil {
 		t.Fatal(err)
 	}
 	oneRequest(t, api, "POST", "/api/v1/stacks", map[string]any{
-		"space_id": "c1", "name": "network-vcs",
+		"space_id": "c1", "name": "network-vcs", "state_management": map[string]any{"mode": "managed"},
 		"iac": map[string]any{"engine": "terraform", "version": "1.9.0"},
 		"source": map[string]any{"type": "vcs", "vcs": map[string]any{
 			"provider": "gitlab", "integration_id": "65f0c0ffee0000000000a101",
@@ -171,7 +305,7 @@ func TestStackCreateVCS(t *testing.T) {
 // The source flags are checked before any request: one source, and the
 // three vcs flags together.
 func TestStackCreateSourceFlagRules(t *testing.T) {
-	base := []string{"stack", "create", "--name", "n", "--space-id", "c1", "--engine", "terraform", "--engine-version", "1.9.0"}
+	base := []string{"stack", "create", "--state-mode", "managed", "--name", "n", "--space-id", "c1", "--engine", "terraform", "--engine-version", "1.9.0"}
 	for _, c := range []struct {
 		name string
 		args []string
@@ -197,7 +331,7 @@ func TestStackCreateRefusesBlankVCS(t *testing.T) {
 			flags := append([]string{}, vcsFlags...)
 			flags[i+1] = value
 			api := writeAPI(t, fixture(t, "stack_vcs.json"))
-			_, _, err := runCLI(t, append([]string{"stack", "create", "--name", "n", "--space-id", "c1",
+			_, _, err := runCLI(t, append([]string{"stack", "create", "--state-mode", "managed", "--name", "n", "--space-id", "c1",
 				"--engine", "terraform", "--engine-version", "1.9.0"}, flags...)...)
 			noRequest(t, api, err, strings.TrimPrefix(vcsFlags[i], "--")+" is required")
 		}
