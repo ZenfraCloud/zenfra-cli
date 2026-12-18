@@ -73,7 +73,7 @@ In PowerShell:
   if ($entry.Count -ne 1) { throw 'No checksum for zenfra-windows-amd64.exe' }
   $hash = (Get-FileHash zenfra-windows-amd64.exe -Algorithm SHA256).Hash
   if ($hash -ne $entry[0].Line.Split(' ')[0]) { throw 'Checksum mismatch' }
-  Move-Item -Force zenfra-windows-amd64.exe zenfra.exe
+  Move-Item -Force -ErrorAction Stop zenfra-windows-amd64.exe zenfra.exe
   .\zenfra.exe --version
 }
 ```
