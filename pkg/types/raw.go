@@ -87,3 +87,21 @@ func (p WorkerPool) MarshalJSON() ([]byte, error) {
 	type plain WorkerPool
 	return encodeKept(p.raw, plain(p))
 }
+
+func (i *CloudIntegration) UnmarshalJSON(b []byte) error {
+	type plain CloudIntegration
+	return decodeKeeping(b, (*plain)(i), &i.raw)
+}
+func (i CloudIntegration) MarshalJSON() ([]byte, error) {
+	type plain CloudIntegration
+	return encodeKept(i.raw, plain(i))
+}
+
+func (a *CloudAttachment) UnmarshalJSON(b []byte) error {
+	type plain CloudAttachment
+	return decodeKeeping(b, (*plain)(a), &a.raw)
+}
+func (a CloudAttachment) MarshalJSON() ([]byte, error) {
+	type plain CloudAttachment
+	return encodeKept(a.raw, plain(a))
+}

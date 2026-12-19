@@ -492,6 +492,67 @@ func (c *Client) ListVCSRepositories(integrationID string) ([]types.VCSRepositor
 	return decodeList[types.VCSRepository](data, "repositories")
 }
 
+// ListCloudIntegrations returns the cloud integrations of the organization;
+// with a space ID, those in scope for a stack in that space (that space and
+// its parents, inactive ones included). The API does not page this list.
+func (c *Client) ListCloudIntegrations(spaceID string) ([]types.CloudIntegration, error) {
+	data, err := c.DoRequest("GET", withFilter("/api/v1/cloud/integrations", "space_id", spaceID), nil)
+	if err != nil {
+		return nil, err
+	}
+	return decodeList[types.CloudIntegration](data, "integrations")
+}
+
+// pathIDs refuses an ID that is empty, a dot segment, or has a path
+// delimiter, a percent sign or a backslash: it would change the request
+// target, and an attach could then write to another route.
+func pathIDs(ids ...string) error {
+	for _, id := range ids {
+		if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/?#%\`) {
+			return fmt.Errorf("invalid ID %q: an ID is one path segment, without /, ?, #, %% or \\", id)
+		}
+	}
+	return nil
+}
+
+// ListCloudAttachments returns the attachments of a cloud integration; the
+// API does not page this list.
+func (c *Client) ListCloudAttachments(integrationID string) ([]types.CloudAttachment, error) {
+	if err := pathIDs(integrationID); err != nil {
+		return nil, err
+	}
+	data, err := c.DoRequest("GET", fmt.Sprintf("/api/v1/cloud/integrations/%s/attachments", integrationID), nil)
+	if err != nil {
+		return nil, err
+	}
+	return decodeList[types.CloudAttachment](data, "attachments")
+}
+
+func (c *Client) AttachCloudIntegration(integrationID string, req *types.AttachCloudIntegrationRequest) (*types.CloudAttachment, error) {
+	if err := pathIDs(integrationID); err != nil {
+		return nil, err
+	}
+	data, err := c.DoRequest("POST", fmt.Sprintf("/api/v1/cloud/integrations/%s/attachments", integrationID), req)
+	if err != nil {
+		return nil, err
+	}
+
+	var att types.CloudAttachment
+	if err := json.Unmarshal(data, &att); err != nil {
+		return nil, fmt.Errorf("failed to parse attachment response: %w", err)
+	}
+
+	return &att, nil
+}
+
+func (c *Client) DetachCloudIntegration(integrationID, attachmentID string) error {
+	if err := pathIDs(integrationID, attachmentID); err != nil {
+		return err
+	}
+	_, err := c.DoRequest("DELETE", fmt.Sprintf("/api/v1/cloud/integrations/%s/attachments/%s", integrationID, attachmentID), nil)
+	return err
+}
+
 // CRUD operations for Stacks
 
 func (c *Client) CreateStack(req *types.CreateStackRequest) (*types.Stack, error) {

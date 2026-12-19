@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1001,6 +1002,8 @@ var listCalls = []listCall{
 	{"pools", func(c *Client) (any, int, error) { v, err := c.ListWorkerPools(); return v, len(v), err }},
 	{"stack bundles", func(c *Client) (any, int, error) { v, err := c.ListStackBundles("s1"); return v, len(v), err }},
 	{"vcs repositories", func(c *Client) (any, int, error) { v, err := c.ListVCSRepositories("i1"); return v, len(v), err }},
+	{"cloud integrations", func(c *Client) (any, int, error) { v, err := c.ListCloudIntegrations(""); return v, len(v), err }},
+	{"cloud attachments", func(c *Client) (any, int, error) { v, err := c.ListCloudAttachments("i1"); return v, len(v), err }},
 }
 
 // bodyServer answers every request with body and records the last request URL.
@@ -1147,7 +1150,8 @@ func TestListEmptyArrayIsEmptyList(t *testing.T) {
 	bodies := map[string]string{
 		"spaces": `{"spaces":[]}`, "stacks": `{"stacks":null}`, "runs": `{"runs":[]}`,
 		"bundles": `{"bundles":[]}`, "pools": `{"pools":[]}`, "stack bundles": `{"attachments":[],"auto_attached":null}`,
-		"vcs repositories": `{"repositories":[]}`,
+		"vcs repositories": `{"repositories":[]}`, "cloud integrations": `{"integrations":[]}`,
+		"cloud attachments": `{"attachments":null}`,
 	}
 	for _, lc := range listCalls {
 		got, n, err := lc.call(bodyServer(t, bodies[lc.name], nil))
@@ -1171,10 +1175,174 @@ func TestListFilterIsEscaped(t *testing.T) {
 	}
 }
 
+// The fixtures are the answers of GET /cloud/integrations and GET
+// /cloud/integrations/{id}/attachments.
+func TestCloudIntegrationLists(t *testing.T) {
+	t.Run("integrations with space_id", func(t *testing.T) {
+		var r recorded
+		got, err := recordServer(t, "cloud_integrations_list.json", &r).ListCloudIntegrations("65f0c0ffee0000000000c001")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.method != "GET" || r.path != "/api/v1/cloud/integrations" || r.query != "space_id=65f0c0ffee0000000000c001" || len(r.body) != 0 {
+			t.Errorf("request = %s %s?%s body %q", r.method, r.path, r.query, r.body)
+		}
+		if len(got) != 2 || got[0].ID != "65f0c0ffee0000000000ca01" || got[0].Name != "aws-production" ||
+			got[0].SpaceID != "65f0c0ffee0000000000c001" || got[0].Status != "active" || got[0].Provider != "aws" ||
+			got[0].AWS == nil || got[0].AWS.RoleARN != "arn:aws:iam::123456789012:role/example" || got[1].Status != "disabled" {
+			t.Errorf("integrations %+v", got)
+		}
+		sameJSON(t, "active integration", fixtureItem(t, "cloud_integrations_list.json", "integrations", 0), got[0])
+		sameJSON(t, "disabled integration", fixtureItem(t, "cloud_integrations_list.json", "integrations", 1), got[1])
+	})
+	t.Run("integrations without space_id", func(t *testing.T) {
+		var r recorded
+		if _, err := recordServer(t, "cloud_integrations_list.json", &r).ListCloudIntegrations(""); err != nil {
+			t.Fatal(err)
+		}
+		if r.method != "GET" || r.path != "/api/v1/cloud/integrations" || r.query != "" || len(r.body) != 0 {
+			t.Errorf("request = %s %s?%s body %q, want a GET with no query", r.method, r.path, r.query, r.body)
+		}
+	})
+	t.Run("space_id is escaped", func(t *testing.T) {
+		var r recorded
+		if _, err := recordServer(t, "cloud_integrations_list.json", &r).ListCloudIntegrations("x&page=9"); err != nil {
+			t.Fatal(err)
+		}
+		q, _ := url.ParseQuery(r.query)
+		if q.Get("space_id") != "x&page=9" || q.Get("page") != "" {
+			t.Errorf("query = %q, want one escaped space_id", r.query)
+		}
+	})
+	t.Run("attachments", func(t *testing.T) {
+		var r recorded
+		got, err := recordServer(t, "cloud_attachments_list.json", &r).ListCloudAttachments("65f0c0ffee0000000000ca01")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.method != "GET" || r.path != "/api/v1/cloud/integrations/65f0c0ffee0000000000ca01/attachments" ||
+			r.query != "" || len(r.body) != 0 {
+			t.Errorf("request = %s %s?%s body %q", r.method, r.path, r.query, r.body)
+		}
+		if len(got) != 3 {
+			t.Fatalf("attachments %+v", got)
+		}
+		pair := func(a types.CloudAttachment) string {
+			if a.Read == nil || a.Write == nil {
+				return "absent"
+			}
+			return fmt.Sprintf("%t/%t", *a.Read, *a.Write)
+		}
+		for i, want := range []string{"true/true", "true/false", "false/true"} {
+			if pair(got[i]) != want {
+				t.Errorf("attachment %d read/write = %s, want %s", i, pair(got[i]), want)
+			}
+			sameJSON(t, "attachment", fixtureItem(t, "cloud_attachments_list.json", "attachments", i), got[i])
+		}
+		if got[0].ID != "65f0c0ffee0000000000cb01" || got[0].IntegrationID != "65f0c0ffee0000000000ca01" ||
+			got[0].StackID != "65f0c0ffee0000000000d001" || got[0].Permission != "write" ||
+			!strings.HasSuffix(got[0].ExternalIDs["read"], "@network@read") ||
+			!strings.HasSuffix(got[0].ExternalIDs["write"], "@network@write") {
+			t.Errorf("attachment 0 = %+v", got[0])
+		}
+		if _, ok := got[2].ExternalIDs["read"]; ok || got[2].ExternalIDs["write"] == "" {
+			t.Errorf("write-only external IDs = %v", got[2].ExternalIDs)
+		}
+	})
+	t.Run("read and write absent", func(t *testing.T) {
+		got, err := bodyServer(t, `{"attachments":[{"id":"a1","stack_id":"s1"}]}`, nil).ListCloudAttachments("i1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got[0].Read != nil || got[0].Write != nil {
+			t.Errorf("Read, Write = %v, %v; want nil, nil", got[0].Read, got[0].Write)
+		}
+	})
+}
+
+// The CLI always sends both booleans: the API's default (neither set means
+// both) never decides.
+func TestAttachCloudIntegration(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		read, write bool
+		body        string
+	}{
+		{"read", true, false, `{"stack_id":"65f0c0ffee0000000000d001","read":true,"write":false}`},
+		{"write", true, true, `{"stack_id":"65f0c0ffee0000000000d001","read":true,"write":true}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got recorded
+			att, err := recordServer(t, "cloud_attachment.json", &got).AttachCloudIntegration("65f0c0ffee0000000000ca01",
+				&types.AttachCloudIntegrationRequest{StackID: "65f0c0ffee0000000000d001", Read: tt.read, Write: tt.write})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.method != "POST" || got.path != "/api/v1/cloud/integrations/65f0c0ffee0000000000ca01/attachments" {
+				t.Errorf("request = %s %s", got.method, got.path)
+			}
+			if string(got.body) != tt.body {
+				t.Errorf("body = %s, want %s", got.body, tt.body)
+			}
+			if att.ID != "65f0c0ffee0000000000cb01" {
+				t.Errorf("attachment = %+v", att)
+			}
+			sameJSON(t, "attach answer", readFixture(t, "cloud_attachment.json"), att)
+		})
+	}
+}
+
+func TestDetachCloudIntegration(t *testing.T) {
+	var got recorded
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = recorded{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, body: b}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	err := NewWithToken("zenfra_synthetic_key").withBaseURL(server.URL).
+		DetachCloudIntegration("65f0c0ffee0000000000ca01", "65f0c0ffee0000000000cb01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.method != "DELETE" || got.path != "/api/v1/cloud/integrations/65f0c0ffee0000000000ca01/attachments/65f0c0ffee0000000000cb01" ||
+		len(got.body) != 0 {
+		t.Errorf("request = %s %s body %q", got.method, got.path, got.body)
+	}
+}
+
+// An ID with URL syntax would change the request target, so it is refused
+// before any request.
+func TestCloudIntegrationPathIDRefused(t *testing.T) {
+	var hits int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
+	defer server.Close()
+	c := NewWithToken("zenfra_synthetic_key").withBaseURL(server.URL)
+	const good = "65f0c0ffee0000000000ca01"
+	req := &types.AttachCloudIntegrationRequest{StackID: "65f0c0ffee0000000000d001", Read: true}
+	for _, bad := range []string{"", ".", "..", "i1/attachments?", "i1?x=1", "i1#x", "i1%2Fx", `i1\x`, "../stacks"} {
+		calls := map[string]error{
+			"list-attachments":       func() error { _, err := c.ListCloudAttachments(bad); return err }(),
+			"attach":                 func() error { _, err := c.AttachCloudIntegration(bad, req); return err }(),
+			"detach, integration ID": c.DetachCloudIntegration(bad, good),
+			"detach, attachment ID":  c.DetachCloudIntegration(good, bad),
+		}
+		for name, err := range calls {
+			if err == nil || !strings.Contains(err.Error(), "invalid ID") {
+				t.Errorf("%s with %q: err = %v, want an invalid ID error", name, bad, err)
+			}
+		}
+	}
+	if hits != 0 {
+		t.Errorf("%d requests sent, want none", hits)
+	}
+}
+
 // recorded is one request a recordServer saw.
 type recorded struct {
-	method, path string
-	body         []byte
+	method, path, query string
+	body                []byte
 }
 
 // recordServer answers every request with fixture and records the last request.
@@ -1183,7 +1351,7 @@ func recordServer(t *testing.T, fixture string, got *recorded) *Client {
 	body := readFixture(t, fixture)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
-		*got = recorded{r.Method, r.URL.Path, b}
+		*got = recorded{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, body: b}
 		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(server.Close)
