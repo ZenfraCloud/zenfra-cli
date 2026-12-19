@@ -250,7 +250,53 @@ type VCSProviderRepo struct {
 	DefaultBranch string `json:"default_branch"`
 }
 
+// CloudIntegration is a cloud integration as GET /cloud/integrations returns it.
+// CreatedAt stays a string: no command reads it.
+type CloudIntegration struct {
+	ID             string               `json:"id"`
+	OrganizationID string               `json:"organization_id"`
+	SpaceID        string               `json:"space_id"`
+	Name           string               `json:"name"`
+	Provider       string               `json:"provider"`
+	Status         string               `json:"status"`
+	AWS            *CloudIntegrationAWS `json:"aws,omitempty"`
+	CreatedAt      string               `json:"created_at"`
+	raw            json.RawMessage      // the API object, for -o json/yaml
+}
+
+// CloudIntegrationAWS is the AWS part of a cloud integration.
+type CloudIntegrationAWS struct {
+	RoleARN string `json:"role_arn"`
+}
+
+// CloudAttachment is one attachment of a cloud integration to a stack, as the
+// attach answer and GET /cloud/integrations/{id}/attachments give it. Read and
+// Write are nil when the API leaves them out, so an absent field is never
+// taken as false. Permission is only the highest grant: it cannot tell a
+// write-only attachment from a read and write one. CreatedAt stays a string:
+// no command reads it, and an odd format must not fail an attach that worked.
+type CloudAttachment struct {
+	ID            string            `json:"id"`
+	IntegrationID string            `json:"integration_id"`
+	StackID       string            `json:"stack_id"`
+	Read          *bool             `json:"read"`
+	Write         *bool             `json:"write"`
+	Permission    string            `json:"permission"`
+	ExternalIDs   map[string]string `json:"external_ids"`
+	CreatedAt     string            `json:"created_at"`
+	raw           json.RawMessage   // the API object, for -o json/yaml
+}
+
 // Request types for CRUD operations
+
+// AttachCloudIntegrationRequest is the body of POST
+// /cloud/integrations/{id}/attachments. Both booleans are always sent: the
+// API's default (neither set means both) never decides.
+type AttachCloudIntegrationRequest struct {
+	StackID string `json:"stack_id"`
+	Read    bool   `json:"read"`
+	Write   bool   `json:"write"`
+}
 
 // CreateSpaceRequest is the body of POST /spaces without inherit_bundles.
 // The API refuses a space without a parent.

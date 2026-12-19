@@ -28,7 +28,8 @@ import (
 var seed struct {
 	endpoint, adminToken, adminEmail, approverToken, orgID, spaceID, poolID,
 	stackID, autoBundleID, finishedRunID, quorumRunID, parkedRunID,
-	vcsProvider, vcsIntegrationID, vcsRepositoryID string
+	vcsProvider, vcsIntegrationID, vcsRepositoryID,
+	cloudIntegrationID string
 }
 
 // bin is the binary that make contract built with the release flags.
@@ -55,6 +56,8 @@ func TestMain(m *testing.M) {
 		"ZENFRA_CONTRACT_VCS_PROVIDER":       &seed.vcsProvider,
 		"ZENFRA_CONTRACT_VCS_INTEGRATION_ID": &seed.vcsIntegrationID,
 		"ZENFRA_CONTRACT_VCS_REPOSITORY_ID":  &seed.vcsRepositoryID,
+
+		"ZENFRA_CONTRACT_CLOUD_INTEGRATION_ID": &seed.cloudIntegrationID,
 	}
 	var missing []string
 	for name, value := range values {
@@ -518,6 +521,82 @@ func TestVCSIntegrationReads(t *testing.T) {
 	out, _ := newCLI(t).ok("vcs-integration", "list-repositories", seed.vcsIntegrationID)
 	equal(t, "list-repositories Provider", cell(t, out, seed.vcsRepositoryID, "Provider"), seed.vcsProvider)
 	equal(t, "list-repositories Enabled", cell(t, out, seed.vcsRepositoryID, "Enabled"), "true")
+}
+
+// One scenario for the cloud integration commands and the stack create
+// flags: scope, roles, the permission, a duplicate, a refusal before the
+// create, and detach.
+func TestCloudIntegration(t *testing.T) {
+	c := newCLI(t)
+	ci := seed.cloudIntegrationID
+	out, _ := c.ok("cloud-integration", "list", "--space-id", seed.spaceID)
+	equal(t, "cloud-integration list --space-id Status", cell(t, out, ci, "Status"), "active")
+
+	// The integration is in SPACE_ID, so it is in scope for a child space.
+	space := "cli-ci-" + unique
+	child := str(t, c.jsonObj("space", "create", "--name", space, "--slug", space, "--parent-id", seed.spaceID), "id")
+	out, stderr := c.ok("stack", "create", "--state-mode", "managed", "--name", "cli-ci-write-"+unique,
+		"--space-id", child, "--engine", "terraform", "--engine-version", tfVersion, "--git-repository", gitURL,
+		"--cloud-integration-id", ci, "--cloud-integration-permission", "write")
+	s1 := field(t, out, "ID")
+	contains(t, "stack create with the integration: stderr", stderr, "Cloud integration "+ci+" attached to stack "+s1)
+	out, _ = c.ok("cloud-integration", "list-attachments", ci)
+	equal(t, "write attachment: Read", cell(t, out, s1, "Read"), "true")
+	equal(t, "write attachment: Write", cell(t, out, s1, "Write"), "true")
+	if v := cell(t, out, s1, "Read External ID"); !strings.HasSuffix(v, "@read") {
+		errorf(t, "write attachment: Read External ID = %q, want a suffix @read", v)
+	}
+	if v := cell(t, out, s1, "Write External ID"); !strings.HasSuffix(v, "@write") {
+		errorf(t, "write attachment: Write External ID = %q, want a suffix @write", v)
+	}
+
+	// Attach needs the Admin role; key B has the role write.
+	s2 := str(t, c.jsonObj("stack", "create", "--state-mode", "managed", "--name", "cli-ci-read-"+unique,
+		"--space-id", seed.spaceID, "--engine", "terraform", "--engine-version", tfVersion, "--git-repository", gitURL), "id")
+	stderr = c.as(seed.approverToken).fails("cloud-integration", "attach", ci, "--stack-id", s2, "--permission", "read")
+	contains(t, "attach with a write key", stderr, "at least the Admin role")
+	c.ok("cloud-integration", "attach", ci, "--stack-id", s2, "--permission", "read")
+	out, _ = c.ok("cloud-integration", "list-attachments", ci)
+	equal(t, "read attachment: Read", cell(t, out, s2, "Read"), "true")
+	equal(t, "read attachment: Write", cell(t, out, s2, "Write"), "false")
+	equal(t, "read attachment: Write External ID", cell(t, out, s2, "Write External ID"), "")
+	stderr = c.fails("cloud-integration", "attach", ci, "--stack-id", s2, "--permission", "read")
+	contains(t, "attach again", stderr, "already exists")
+
+	// The parent of SPACE_ID (the root space) is out of scope.
+	out, _ = c.ok("space", "get", seed.spaceID)
+	parent := field(t, out, "Parent ID")
+	s3 := str(t, c.jsonObj("stack", "create", "--state-mode", "managed", "--name", "cli-ci-root-"+unique,
+		"--space-id", parent, "--engine", "terraform", "--engine-version", tfVersion, "--git-repository", gitURL), "id")
+	stderr = c.fails("cloud-integration", "attach", ci, "--stack-id", s3, "--permission", "read")
+	contains(t, "attach out of scope", stderr, "API error (404)")
+	contains(t, "attach out of scope", stderr, "it is not in the space of the stack or a parent space of it")
+	refused := "cli-ci-refused-" + unique
+	stderr = c.fails("stack", "create", "--state-mode", "managed", "--name", refused,
+		"--space-id", parent, "--engine", "terraform", "--engine-version", tfVersion, "--git-repository", gitURL,
+		"--cloud-integration-id", ci, "--cloud-integration-permission", "read")
+	contains(t, "stack create out of scope", stderr,
+		"cloud integration "+ci+" not found, or not in space "+parent+" or a parent space of it; the stack was not created")
+	out, _ = c.ok("stack", "list", "--space-id", parent)
+	equal(t, "stack list of the parent: Name of S3", cell(t, out, s3, "Name"), "cli-ci-root-"+unique)
+	if strings.Contains(out, refused) {
+		errorf(t, "stack list after the refused create has stack %s:\n%s", refused, out)
+	}
+
+	_, stderr = c.ok("cloud-integration", "detach", ci, "--stack-id", s2)
+	contains(t, "detach", stderr, "Cloud integration "+ci+" detached from stack "+s2)
+	out, _ = c.ok("cloud-integration", "list-attachments", ci)
+	equal(t, "after the detach of S2: Write of S1", cell(t, out, s1, "Write"), "true")
+	if strings.Contains(out, s2) {
+		errorf(t, "list-attachments after detach still has stack %s:\n%s", s2, out)
+	}
+	stderr = c.fails("cloud-integration", "detach", ci, "--stack-id", s2)
+	contains(t, "detach again", stderr, "no attachment of integration "+ci+" to stack "+s2)
+
+	for _, id := range []string{s1, s2, s3} {
+		c.ok("stack", "delete", id, "--yes")
+	}
+	c.ok("space", "delete", child, "--yes")
 }
 
 func TestWorkerPoolWrites(t *testing.T) {
