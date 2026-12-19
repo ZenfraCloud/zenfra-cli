@@ -233,10 +233,12 @@ func TestCloudIntegrationAttachUnconfirmed(t *testing.T) {
 		name, permission, body, cause string
 		read, write                   bool
 	}{
-		{"null", "write", "null", "the answer has no attachment ID", true, true},
-		{"empty object", "write", "{}", "the answer has no attachment ID", true, true},
-		{"empty id", "write", attachAnswer(t, map[string]any{"id": ""}), "the answer has no attachment ID", true, true},
-		{"spaces id", "write", attachAnswer(t, map[string]any{"id": "  "}), "the answer has no attachment ID", true, true},
+		{"null", "write", "null", "the answer has no valid attachment ID", true, true},
+		{"empty object", "write", "{}", "the answer has no valid attachment ID", true, true},
+		{"empty id", "write", attachAnswer(t, map[string]any{"id": ""}), "the answer has no valid attachment ID", true, true},
+		{"spaces id", "write", attachAnswer(t, map[string]any{"id": "  "}), "the answer has no valid attachment ID", true, true},
+		{"key as id", "write", attachAnswer(t, map[string]any{"id": "zenfra_synthetic_key"}), "the answer has no valid attachment ID", true, true},
+		{"23 hex", "write", attachAnswer(t, map[string]any{"id": "65f0c0ffee0000000000cb0"}), "the answer has no valid attachment ID", true, true},
 		{"other stack", "write", attachAnswer(t, map[string]any{"stack_id": "65f0c0ffee0000000000d002"}),
 			"the answer names another stack", true, true},
 		{"other integration", "write", attachAnswer(t, map[string]any{"integration_id": "65f0c0ffee0000000000ca02"}),
@@ -274,7 +276,7 @@ func TestCloudIntegrationAttachOtherStatus(t *testing.T) {
 // The answer is server-controlled: a mismatch names the field, never its value,
 // so a key that a server echoes there never reaches the terminal.
 func TestCloudIntegrationAttachMismatchHidesValue(t *testing.T) {
-	for _, field := range []string{"stack_id", "integration_id"} {
+	for _, field := range []string{"stack_id", "integration_id", "id"} {
 		statusAPI(t, http.StatusCreated, attachAnswer(t, map[string]any{field: "zenfra_synthetic_key"}))
 		_, stderr, err := runCLI(t, "cloud-integration", "attach", ciID, "--stack-id", ciStack, "--permission", "write")
 		if err == nil {

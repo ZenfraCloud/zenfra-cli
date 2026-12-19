@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -58,8 +59,8 @@ func attachConfirmed(client *apiclient.Client, integrationID, stackID string, re
 		return nil, err
 	}
 	switch {
-	case strings.TrimSpace(att.ID) == "":
-		return nil, errors.New("the answer has no attachment ID")
+	case !objectID(att.ID):
+		return nil, errors.New("the answer has no valid attachment ID")
 	case !strings.EqualFold(att.IntegrationID, integrationID):
 		return nil, errors.New("the answer names another integration")
 	case !strings.EqualFold(att.StackID, stackID):
@@ -101,6 +102,42 @@ An attachment can exist although the attach failed. Check before you attach agai
 		cause, integrationID, stackID, permission, read, write)
 }
 
+// integrationInScope checks, before stack create sends the stack, that the
+// integration is in scope for a stack in the space (that space and its
+// parents) and active. It cannot promise that the attach or the cloud access
+// works. A status the CLI does not know is not repeated: it comes from the server.
+func integrationInScope(client *apiclient.Client, integrationID, spaceID string) error {
+	refused := func(format string, a ...any) error {
+		return fmt.Errorf(format+"; the stack was not created. 'zenfra cloud-integration list --space-id %s' "+
+			"lists the integrations in scope for a stack in that space (only an active one can be attached)",
+			append(a, spaceID)...)
+	}
+	integrations, err := client.ListCloudIntegrations(spaceID)
+	if err != nil {
+		return refused("failed to check cloud integration %s: %s", integrationID, err)
+	}
+	for _, it := range integrations {
+		if !strings.EqualFold(it.ID, integrationID) {
+			continue
+		}
+		switch it.Status {
+		case "active":
+			return nil
+		case "disabled", "error":
+			return refused("cloud integration %s is %s, not active, so it cannot be attached", integrationID, it.Status)
+		}
+		return refused("cloud integration %s is not active, so it cannot be attached", integrationID)
+	}
+	return refused("cloud integration %s not found, or not in space %s or a parent space of it", integrationID, spaceID)
+}
+
+// objectID reports whether id is an ID as the API gives it: 24 hex
+// characters. A server-supplied ID is checked before it is used or printed.
+func objectID(id string) bool {
+	_, err := hex.DecodeString(id)
+	return len(id) == 24 && err == nil
+}
+
 // notBlank refuses an empty or all-space value before any request.
 func notBlank(what, v string) error {
 	if strings.TrimSpace(v) == "" {
@@ -119,7 +156,10 @@ integration. Set up the integration and its trust policy in the web app.
   zenfra cloud-integration list [--space-id <space-id>]
   zenfra cloud-integration list-attachments <integration-id>
   zenfra cloud-integration attach <integration-id> --stack-id <stack-id> --permission <read|write>
-  zenfra cloud-integration detach <integration-id> --stack-id <stack-id>`,
+  zenfra cloud-integration detach <integration-id> --stack-id <stack-id>
+
+'zenfra stack create --cloud-integration-id' creates a stack and attaches an
+integration in one command.`,
 }
 
 var cloudIntegrationListCmd = &cobra.Command{

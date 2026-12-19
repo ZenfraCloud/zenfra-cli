@@ -603,6 +603,26 @@ func (c *Client) CreateStack(req *types.CreateStackRequest) (*types.Stack, error
 	return &stack, nil
 }
 
+// CreateStackConfirmed is CreateStack for a create that a cloud integration
+// attach follows: the answer must be the create's own 201, not a redirect or
+// a 202, as it says which stack gets the grant.
+func (c *Client) CreateStackConfirmed(req *types.CreateStackRequest) (*types.Stack, error) {
+	data, status, err := c.withoutRedirects().doRequest("POST", "/api/v1/stacks", req)
+	if err != nil {
+		return nil, err
+	}
+	if err := wantStatus(status, http.StatusCreated); err != nil {
+		return nil, err
+	}
+
+	var stack types.Stack
+	if err := json.Unmarshal(data, &stack); err != nil {
+		return nil, fmt.Errorf("failed to parse stack response: %w", err)
+	}
+
+	return &stack, nil
+}
+
 func (c *Client) UpdateStack(id string, req *types.UpdateStackRequest) (*types.Stack, error) {
 	data, err := c.DoRequest("PUT", fmt.Sprintf("/api/v1/stacks/%s", id), req)
 	if err != nil {

@@ -1385,6 +1385,38 @@ func TestCloudIntegrationWritesDoNotFollowRedirects(t *testing.T) {
 	}
 }
 
+// A create that is followed by an attach needs its own 201: a redirect or a
+// 202 does not say which stack the grant would go to.
+func TestCreateStackConfirmed(t *testing.T) {
+	req := &types.CreateStackRequest{SpaceID: "65f0c0ffee0000000000c001", Name: "network"}
+	var got recorded
+	stack, err := recordServerStatus(t, http.StatusCreated, "stack.json", &got).CreateStackConfirmed(req)
+	if err != nil || stack.ID != "65f0c0ffee0000000000d001" || got.method != "POST" || got.path != "/api/v1/stacks" {
+		t.Errorf("201: stack %+v, err %v, request %s %s", stack, err, got.method, got.path)
+	}
+	for _, status := range []int{http.StatusOK, http.StatusAccepted} {
+		_, err := recordServerStatus(t, status, "stack.json", &got).CreateStackConfirmed(req)
+		if want := fmt.Sprintf("unexpected answer: HTTP status %d, not 201", status); err == nil || err.Error() != want {
+			t.Errorf("%d: err = %v, want %q", status, err, want)
+		}
+	}
+	var targetHits int
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/stacks/existing" {
+			targetHits++
+			_, _ = w.Write([]byte(readFixture(t, "stack.json")))
+			return
+		}
+		http.Redirect(w, r, server.URL+"/api/v1/stacks/existing", http.StatusFound)
+	}))
+	defer server.Close()
+	_, err = NewWithToken("zenfra_synthetic_key").withBaseURL(server.URL).CreateStackConfirmed(req)
+	if err == nil || err.Error() != "unexpected answer: HTTP status 302, not 201" || targetHits != 0 {
+		t.Errorf("redirect: err = %v, target hits %d", err, targetHits)
+	}
+}
+
 // Other calls still follow a same-origin redirect.
 func TestReadsStillFollowRedirects(t *testing.T) {
 	var server *httptest.Server
