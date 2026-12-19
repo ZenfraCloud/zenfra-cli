@@ -525,3 +525,110 @@ func TestPrintStackStateModeJSONYAML(t *testing.T) {
 		}
 	}
 }
+
+// tableCell returns the cell under column of the table row that has a cell
+// equal to key; the header line comes first.
+func tableCell(t *testing.T, table, key, column string) string {
+	t.Helper()
+	col := -1
+	for _, line := range strings.Split(table, "\n") {
+		cells := strings.Split(line, "│")
+		if len(cells) < 3 {
+			continue // a border line
+		}
+		cells = cells[1 : len(cells)-1]
+		for i := range cells {
+			cells[i] = strings.TrimSpace(cells[i])
+		}
+		if col < 0 {
+			for i, c := range cells {
+				if strings.EqualFold(c, column) {
+					col = i
+				}
+			}
+			if col < 0 {
+				t.Fatalf("no column %q in:\n%s", column, table)
+			}
+			continue
+		}
+		for _, c := range cells {
+			if c == key {
+				return cells[col]
+			}
+		}
+	}
+	t.Fatalf("no row %s in:\n%s", key, table)
+	return ""
+}
+
+// The list shows what an attach needs: the ID, whether it is active, and the role.
+func TestPrintCloudIntegrationsTable(t *testing.T) {
+	viper.Set("output", "table")
+	defer viper.Reset()
+	var list struct {
+		Integrations []types.CloudIntegration `json:"integrations"`
+	}
+	loadFixture(t, "cloud_integrations_list.json", &list)
+	var noAWS types.CloudIntegration
+	if err := json.Unmarshal([]byte(`{"id":"65f0c0ffee0000000000ca09","name":"no-aws","status":"error"}`), &noAWS); err != nil {
+		t.Fatal(err)
+	}
+	output := captureOutput(func() {
+		if err := PrintOutput(append(list.Integrations, noAWS)); err != nil {
+			t.Error(err)
+		}
+	})
+	want := map[string]map[string]string{
+		"65f0c0ffee0000000000ca01": {"Name": "aws-production", "Space ID": "65f0c0ffee0000000000c001", "Status": "active",
+			"Role ARN": "arn:aws:iam::123456789012:role/example"},
+		"65f0c0ffee0000000000ca02": {"Name": "aws-legacy", "Space ID": "65f0c0ffee0000000000c000", "Status": "disabled",
+			"Role ARN": "arn:aws:iam::123456789012:role/example"},
+		"65f0c0ffee0000000000ca09": {"Name": "no-aws", "Space ID": "", "Status": "error", "Role ARN": ""},
+	}
+	for id, cols := range want {
+		for col, v := range cols {
+			if got := tableCell(t, output, id, col); got != v {
+				t.Errorf("%s %s = %q, want %q", id, col, got, v)
+			}
+		}
+	}
+}
+
+// Read and Write come from the read and write booleans, not from permission:
+// a write-only row has permission "write" and Read false. An absent boolean
+// is an empty cell, never false.
+func TestPrintCloudAttachmentsTable(t *testing.T) {
+	viper.Set("output", "table")
+	defer viper.Reset()
+	var list struct {
+		Attachments []types.CloudAttachment `json:"attachments"`
+	}
+	loadFixture(t, "cloud_attachments_list.json", &list)
+	var absent types.CloudAttachment
+	if err := json.Unmarshal([]byte(`{"id":"65f0c0ffee0000000000cb09","stack_id":"65f0c0ffee0000000000d009","permission":"write"}`), &absent); err != nil {
+		t.Fatal(err)
+	}
+	output := captureOutput(func() {
+		if err := PrintOutput(append(list.Attachments, absent)); err != nil {
+			t.Error(err)
+		}
+	})
+	const prefix = "zenfra@65f0c0ffee0000000000b001@65f0c0ffee0000000000ca01@"
+	want := map[string]map[string]string{
+		"65f0c0ffee0000000000cb01": {"Stack ID": "65f0c0ffee0000000000d001", "Read": "true", "Write": "true",
+			"Read External ID": prefix + "network@read", "Write External ID": prefix + "network@write"},
+		"65f0c0ffee0000000000cb02": {"Stack ID": "65f0c0ffee0000000000d002", "Read": "true", "Write": "false",
+			"Read External ID": prefix + "dns@read", "Write External ID": ""},
+		"65f0c0ffee0000000000cb03": {"Stack ID": "65f0c0ffee0000000000d003", "Read": "false", "Write": "true",
+			"Read External ID": "", "Write External ID": prefix + "edge@write"},
+		"65f0c0ffee0000000000cb09": {"Stack ID": "65f0c0ffee0000000000d009", "Read": "", "Write": "",
+			"Read External ID": "", "Write External ID": ""},
+	}
+	for id, cols := range want {
+		for col, v := range cols {
+			if got := tableCell(t, output, id, col); got != v {
+				t.Errorf("%s %s = %q, want %q", id, col, got, v)
+			}
+		}
+	}
+}

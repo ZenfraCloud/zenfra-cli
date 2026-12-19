@@ -98,6 +98,10 @@ func printTable(data interface{}) error {
 		printStackBundlesTable(v)
 	case []types.VCSRepository:
 		printVCSRepositoriesTable(v)
+	case []types.CloudIntegration:
+		printCloudIntegrationsTable(v)
+	case []types.CloudAttachment:
+		printCloudAttachmentsTable(v)
 	case []types.Run:
 		printRunsTable(v)
 	case *types.Run:
@@ -301,6 +305,39 @@ func printVCSRepositoriesTable(repos []types.VCSRepository) {
 	for _, repo := range repos {
 		_ = table.Append([]string{repo.ID, repo.ProviderRepo.FullName, repo.Provider, fmt.Sprint(repo.Enabled),
 			repo.ProviderRepo.DefaultBranch})
+	}
+	_ = table.Render()
+}
+
+func printCloudIntegrationsTable(integrations []types.CloudIntegration) {
+	table := tablewriter.NewWriter(os.Stdout)
+	table.Header("ID", "Name", "Space ID", "Status", "Role ARN")
+	for _, it := range integrations {
+		role := ""
+		if it.AWS != nil {
+			role = it.AWS.RoleARN
+		}
+		_ = table.Append([]string{it.ID, it.Name, it.SpaceID, it.Status, role})
+	}
+	_ = table.Render()
+}
+
+// boolCell is empty when the API left the field out, and true or false otherwise.
+func boolCell(b *bool) string {
+	if b == nil {
+		return ""
+	}
+	return fmt.Sprint(*b)
+}
+
+// printCloudAttachmentsTable takes Read and Write from the booleans, not from
+// permission: permission is only the highest grant.
+func printCloudAttachmentsTable(rows []types.CloudAttachment) {
+	table := tablewriter.NewWriter(os.Stdout)
+	table.Header("ID", "Stack ID", "Read", "Write", "Read External ID", "Write External ID")
+	for _, row := range rows {
+		_ = table.Append([]string{row.ID, row.StackID, boolCell(row.Read), boolCell(row.Write),
+			row.ExternalIDs["read"], row.ExternalIDs["write"]})
 	}
 	_ = table.Render()
 }
