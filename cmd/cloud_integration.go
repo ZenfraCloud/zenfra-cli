@@ -151,7 +151,8 @@ var cloudIntegrationCmd = &cobra.Command{
 	Short: "Manage cloud integration attachments",
 	Long: `Attach the cloud integrations of your organization to stacks, detach them,
 and list them. A run of a stack gets cloud credentials from an attached
-integration. Set up the integration and its trust policy in the web app.
+integration. Create the integration in the Zenfra web app. Copy the policy
+from its Trust Policy tab and apply it to the IAM role in AWS.
 
   zenfra cloud-integration list [--space-id <space-id>]
   zenfra cloud-integration list-attachments <integration-id>

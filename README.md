@@ -149,7 +149,7 @@ zenfra stack detach-bundle <stack-id> --bundle-id <bundle-id>
 # VCS integrations (the repository IDs for a stack source)
 zenfra vcs-integration list-repositories <integration-id>
 
-# Cloud integrations (set up the integration and its trust policy in the web app)
+# Cloud integrations
 zenfra cloud-integration list [--space-id <space-id>]
 zenfra cloud-integration list-attachments <integration-id>
 zenfra cloud-integration attach <integration-id> --stack-id <stack-id> --permission <read|write>
@@ -210,8 +210,9 @@ zenfra config get api_url
   source needs an API key with at least the Write role; `stack create` and a
   `stack update` with `--name` or `--worker-pool-id` need the Admin role.
 - A cloud integration gives the runs of a stack cloud credentials when it is
-  attached to the stack. Cloud integrations and their trust policies are set
-  up in the web app. `cloud-integration list --space-id <space-id>` lists the
+  attached to the stack. Create the integration in the Zenfra web app. Copy
+  the policy from its Trust Policy tab and apply it to the IAM role in AWS.
+  `cloud-integration list --space-id <space-id>` lists the
   integrations in scope for a stack in that space: those of that space and
   of its parent spaces, inactive ones included. Only an active integration
   can be attached. `cloud-integration list-attachments` shows the stacks of
