@@ -1273,7 +1273,7 @@ func TestAttachCloudIntegration(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var got recorded
-			att, err := recordServer(t, "cloud_attachment.json", &got).AttachCloudIntegration("65f0c0ffee0000000000ca01",
+			att, err := recordServerStatus(t, http.StatusCreated, "cloud_attachment.json", &got).AttachCloudIntegration("65f0c0ffee0000000000ca01",
 				&types.AttachCloudIntegrationRequest{StackID: "65f0c0ffee0000000000d001", Read: tt.read, Write: tt.write})
 			if err != nil {
 				t.Fatal(err)
@@ -1312,6 +1312,95 @@ func TestDetachCloudIntegration(t *testing.T) {
 	}
 }
 
+// A write is confirmed only by the status its handler gives: 201 for the
+// attach, 204 for the detach. Another status below 400, or a redirect to a
+// page of the same origin, is an error, not a success.
+func TestCloudIntegrationWritesNeedTheirStatus(t *testing.T) {
+	req := &types.AttachCloudIntegrationRequest{StackID: "65f0c0ffee0000000000d001", Read: true}
+	for _, status := range []int{http.StatusOK, http.StatusAccepted, http.StatusFound} {
+		var got recorded
+		_, err := recordServerStatus(t, status, "cloud_attachment.json", &got).AttachCloudIntegration("65f0c0ffee0000000000ca01", req)
+		want := fmt.Sprintf("unexpected answer: HTTP status %d, not 201", status)
+		if err == nil || err.Error() != want {
+			t.Errorf("attach %d: err = %v, want %q", status, err, want)
+		}
+	}
+	for _, status := range []int{http.StatusOK, http.StatusAccepted} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
+		err := NewWithToken("zenfra_synthetic_key").withBaseURL(server.URL).
+			DetachCloudIntegration("65f0c0ffee0000000000ca01", "65f0c0ffee0000000000cb01")
+		server.Close()
+		want := fmt.Sprintf("unexpected answer: HTTP status %d, not 204", status)
+		if err == nil || err.Error() != want {
+			t.Errorf("detach %d: err = %v, want %q", status, err, want)
+		}
+	}
+}
+
+// A redirect is the answer of a write, never followed: the status that
+// confirms a write must come from the write itself. The redirect targets
+// answer what would pass the status check.
+func TestCloudIntegrationWritesDoNotFollowRedirects(t *testing.T) {
+	for _, tt := range []struct {
+		name, target, want   string
+		status, targetStatus int
+		call                 func(*Client) error
+	}{
+		{"detach to a login page", "/login", "unexpected answer: HTTP status 302, not 204", http.StatusFound, http.StatusOK,
+			func(c *Client) error {
+				return c.DetachCloudIntegration("65f0c0ffee0000000000ca01", "65f0c0ffee0000000000cb01")
+			}},
+		{"detach to a 204", "/other", "unexpected answer: HTTP status 302, not 204", http.StatusFound, http.StatusNoContent,
+			func(c *Client) error {
+				return c.DetachCloudIntegration("65f0c0ffee0000000000ca01", "65f0c0ffee0000000000cb01")
+			}},
+		{"attach to a 201", "/other", "unexpected answer: HTTP status 307, not 201", http.StatusTemporaryRedirect, http.StatusCreated,
+			func(c *Client) error {
+				_, err := c.AttachCloudIntegration("65f0c0ffee0000000000ca01",
+					&types.AttachCloudIntegrationRequest{StackID: "65f0c0ffee0000000000d001", Read: true, Write: true})
+				return err
+			}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var targetHits int
+			var server *httptest.Server
+			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == tt.target {
+					targetHits++
+					w.WriteHeader(tt.targetStatus)
+					_, _ = w.Write([]byte(readFixture(t, "cloud_attachment.json")))
+					return
+				}
+				http.Redirect(w, r, server.URL+tt.target, tt.status)
+			}))
+			defer server.Close()
+			err := tt.call(NewWithToken("zenfra_synthetic_key").withBaseURL(server.URL))
+			if err == nil || err.Error() != tt.want {
+				t.Errorf("err = %v, want %q", err, tt.want)
+			}
+			if targetHits != 0 {
+				t.Errorf("the redirect target got %d requests, want 0", targetHits)
+			}
+		})
+	}
+}
+
+// Other calls still follow a same-origin redirect.
+func TestReadsStillFollowRedirects(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/new" {
+			_, _ = w.Write([]byte(`{"attachments":[]}`))
+			return
+		}
+		http.Redirect(w, r, server.URL+"/new", http.StatusFound)
+	}))
+	defer server.Close()
+	if _, err := NewWithToken("zenfra_synthetic_key").withBaseURL(server.URL).ListCloudAttachments("i1"); err != nil {
+		t.Errorf("list after a redirect: %v", err)
+	}
+}
+
 // An ID with URL syntax would change the request target, so it is refused
 // before any request.
 func TestCloudIntegrationPathIDRefused(t *testing.T) {
@@ -1332,6 +1421,10 @@ func TestCloudIntegrationPathIDRefused(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "invalid ID") {
 				t.Errorf("%s with %q: err = %v, want an invalid ID error", name, bad, err)
 			}
+			// An attachment ID comes from the server: the error never repeats it.
+			if len(bad) > 2 && err != nil && strings.Contains(err.Error(), bad) {
+				t.Errorf("%s: the error repeats the ID %q: %v", name, bad, err)
+			}
 		}
 	}
 	if hits != 0 {
@@ -1348,10 +1441,17 @@ type recorded struct {
 // recordServer answers every request with fixture and records the last request.
 func recordServer(t *testing.T, fixture string, got *recorded) *Client {
 	t.Helper()
+	return recordServerStatus(t, http.StatusOK, fixture, got)
+}
+
+// recordServerStatus is recordServer with another status than 200.
+func recordServerStatus(t *testing.T, status int, fixture string, got *recorded) *Client {
+	t.Helper()
 	body := readFixture(t, fixture)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		*got = recorded{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, body: b}
+		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(server.Close)

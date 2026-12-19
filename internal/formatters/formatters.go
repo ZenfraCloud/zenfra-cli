@@ -102,6 +102,8 @@ func printTable(data interface{}) error {
 		printCloudIntegrationsTable(v)
 	case []types.CloudAttachment:
 		printCloudAttachmentsTable(v)
+	case *types.CloudAttachment:
+		printCloudAttachmentDetails(v)
 	case []types.Run:
 		printRunsTable(v)
 	case *types.Run:
@@ -340,6 +342,16 @@ func printCloudAttachmentsTable(rows []types.CloudAttachment) {
 			row.ExternalIDs["read"], row.ExternalIDs["write"]})
 	}
 	_ = table.Render()
+}
+
+func printCloudAttachmentDetails(att *types.CloudAttachment) {
+	fmt.Printf("Attachment ID: %s\n", att.ID)
+	fmt.Printf("Integration ID: %s\n", att.IntegrationID)
+	fmt.Printf("Stack ID: %s\n", att.StackID)
+	fmt.Printf("Read: %s\n", boolCell(att.Read))
+	fmt.Printf("Write: %s\n", boolCell(att.Write))
+	fmt.Printf("Read External ID: %s\n", att.ExternalIDs["read"])
+	fmt.Printf("Write External ID: %s\n", att.ExternalIDs["write"])
 }
 
 func printUserDetails(user *types.User) {

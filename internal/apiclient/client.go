@@ -114,9 +114,15 @@ type APIError struct {
 func (e *APIError) Error() string { return e.text }
 func (e *APIError) Unwrap() error { return e.cause }
 
-func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, err error) {
+func (c *Client) DoRequest(method, path string, body interface{}) ([]byte, error) {
+	data, _, err := c.doRequest(method, path, body)
+	return data, err
+}
+
+// doRequest is DoRequest that also gives the HTTP status of an answer below 400.
+func (c *Client) doRequest(method, path string, body interface{}) (data []byte, status int, err error) {
 	if c.tokenErr != nil {
-		return nil, fmt.Errorf("%w. Run 'zenfra login' or set %s", c.tokenErr, auth.TokenEnv)
+		return nil, 0, fmt.Errorf("%w. Run 'zenfra login' or set %s", c.tokenErr, auth.TokenEnv)
 	}
 	token := c.token
 	// The server controls error bodies and redirect targets; never print the key from them.
@@ -140,14 +146,14 @@ func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, 
 	if body != nil {
 		jsonData, err := json.Marshal(body)
 		if err != nil {
-			return nil, fmt.Errorf("failed to marshal request body: %w", err)
+			return nil, 0, fmt.Errorf("failed to marshal request body: %w", err)
 		}
 		bodyReader = bytes.NewBuffer(jsonData)
 	}
 
 	req, err := http.NewRequest(method, c.baseURL+path, bodyReader)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, 0, fmt.Errorf("failed to create request: %w", err)
 	}
 
 	if body != nil {
@@ -157,14 +163,14 @@ func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, 
 
 	if token != "" {
 		if !keyTransportAllowed(req.URL) {
-			return nil, fmt.Errorf("refused to send the API key over plain HTTP to %s: use an https:// endpoint", req.URL.Host)
+			return nil, 0, fmt.Errorf("refused to send the API key over plain HTTP to %s: use an https:// endpoint", req.URL.Host)
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
+		return nil, 0, fmt.Errorf("request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -177,9 +183,9 @@ func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, 
 	if err != nil {
 		text := fmt.Sprintf("failed to read response: %v", err)
 		if resp.StatusCode >= 400 {
-			return nil, &APIError{Status: resp.StatusCode, text: text, cause: err}
+			return nil, 0, &APIError{Status: resp.StatusCode, text: text, cause: err}
 		}
-		return nil, fmt.Errorf("failed to read response: %w", err)
+		return nil, 0, fmt.Errorf("failed to read response: %w", err)
 	}
 
 	if resp.StatusCode >= 400 {
@@ -191,16 +197,16 @@ func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, 
 		// A 401 keeps the stored credentials: the user decides when to log in again.
 		if resp.StatusCode == http.StatusUnauthorized {
 			apiErr.text = fmt.Sprintf("API error (401): %s. Run 'zenfra login'", msg)
-			return nil, apiErr
+			return nil, 0, apiErr
 		}
 		if resp.StatusCode == http.StatusForbidden {
 			msg += neededRoleHint(responseBody, resp.Header.Get("WWW-Authenticate"))
 		}
 		apiErr.text = fmt.Sprintf("API error (%d): %s", resp.StatusCode, msg)
-		return nil, apiErr
+		return nil, 0, apiErr
 	}
 
-	return responseBody, nil
+	return responseBody, resp.StatusCode, nil
 }
 
 // roleScope reads the needed role from the scope parameter of a 403
@@ -503,16 +509,38 @@ func (c *Client) ListCloudIntegrations(spaceID string) ([]types.CloudIntegration
 	return decodeList[types.CloudIntegration](data, "integrations")
 }
 
+// wantStatus refuses an answer below 400 with another status than the one
+// the handler gives on success: a 202, or a redirect to a page of the same
+// origin, does not confirm a write.
+func wantStatus(got, want int) error {
+	if got != want {
+		return fmt.Errorf("unexpected answer: HTTP status %d, not %d", got, want)
+	}
+	return nil
+}
+
 // pathIDs refuses an ID that is empty, a dot segment, or has a path
 // delimiter, a percent sign or a backslash: it would change the request
-// target, and an attach could then write to another route.
+// target, and an attach could then write to another route. The error does not
+// repeat the ID: an attachment ID comes from the server and can hold the key.
 func pathIDs(ids ...string) error {
 	for _, id := range ids {
 		if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/?#%\`) {
-			return fmt.Errorf("invalid ID %q: an ID is one path segment, without /, ?, #, %% or \\", id)
+			return errors.New(`invalid ID: an ID is one path segment, without /, ?, #, % or \`)
 		}
 	}
 	return nil
+}
+
+// withoutRedirects is a copy of c that gives a redirect back as the answer.
+// A write is confirmed by its own status, never by that of the request a
+// redirect leads to.
+func (c *Client) withoutRedirects() *Client {
+	hc := *c.httpClient
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	cc := *c
+	cc.httpClient = &hc
+	return &cc
 }
 
 // ListCloudAttachments returns the attachments of a cloud integration; the
@@ -532,8 +560,11 @@ func (c *Client) AttachCloudIntegration(integrationID string, req *types.AttachC
 	if err := pathIDs(integrationID); err != nil {
 		return nil, err
 	}
-	data, err := c.DoRequest("POST", fmt.Sprintf("/api/v1/cloud/integrations/%s/attachments", integrationID), req)
+	data, status, err := c.withoutRedirects().doRequest("POST", fmt.Sprintf("/api/v1/cloud/integrations/%s/attachments", integrationID), req)
 	if err != nil {
+		return nil, err
+	}
+	if err := wantStatus(status, http.StatusCreated); err != nil {
 		return nil, err
 	}
 
@@ -549,8 +580,11 @@ func (c *Client) DetachCloudIntegration(integrationID, attachmentID string) erro
 	if err := pathIDs(integrationID, attachmentID); err != nil {
 		return err
 	}
-	_, err := c.DoRequest("DELETE", fmt.Sprintf("/api/v1/cloud/integrations/%s/attachments/%s", integrationID, attachmentID), nil)
-	return err
+	_, status, err := c.withoutRedirects().doRequest("DELETE", fmt.Sprintf("/api/v1/cloud/integrations/%s/attachments/%s", integrationID, attachmentID), nil)
+	if err != nil {
+		return err
+	}
+	return wantStatus(status, http.StatusNoContent)
 }
 
 // CRUD operations for Stacks

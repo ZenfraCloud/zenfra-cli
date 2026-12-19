@@ -632,3 +632,22 @@ func TestPrintCloudAttachmentsTable(t *testing.T) {
 		}
 	}
 }
+
+// The attach answer prints as detail lines, Read and Write from the booleans.
+func TestPrintCloudAttachmentDetails(t *testing.T) {
+	viper.Set("output", "table")
+	defer viper.Reset()
+	var att types.CloudAttachment
+	loadFixture(t, "cloud_attachment.json", &att)
+	const prefix = "zenfra@65f0c0ffee0000000000b001@65f0c0ffee0000000000ca01@network@"
+	want := "Attachment ID: 65f0c0ffee0000000000cb01\n" +
+		"Integration ID: 65f0c0ffee0000000000ca01\n" +
+		"Stack ID: 65f0c0ffee0000000000d001\n" +
+		"Read: true\n" +
+		"Write: true\n" +
+		"Read External ID: " + prefix + "read\n" +
+		"Write External ID: " + prefix + "write\n"
+	if got := captureOutput(func() { _ = PrintOutput(&att) }); got != want {
+		t.Errorf("output:\n%s\nwant:\n%s", got, want)
+	}
+}
