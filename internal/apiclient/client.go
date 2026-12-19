@@ -101,6 +101,19 @@ func sameOrigin(a, b *url.URL) bool {
 	return auth.Origin(a) == auth.Origin(b)
 }
 
+// APIError is an answer with HTTP status 400 or more. Code is the wire code
+// of the body ("error", else "code"). A command chooses a hint by Status and
+// Code, never by the English text.
+type APIError struct {
+	Status int
+	Code   string
+	text   string
+	cause  error // set when the error body could not be read
+}
+
+func (e *APIError) Error() string { return e.text }
+func (e *APIError) Unwrap() error { return e.cause }
+
 func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, err error) {
 	if c.tokenErr != nil {
 		return nil, fmt.Errorf("%w. Run 'zenfra login' or set %s", c.tokenErr, auth.TokenEnv)
@@ -108,7 +121,16 @@ func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, 
 	token := c.token
 	// The server controls error bodies and redirect targets; never print the key from them.
 	defer func() {
-		if err != nil && token != "" && strings.Contains(err.Error(), token) {
+		if err == nil || token == "" {
+			return
+		}
+		var apiErr *APIError
+		if errors.As(err, &apiErr) {
+			apiErr.text = strings.ReplaceAll(apiErr.text, token, "[redacted]")
+			apiErr.Code = strings.ReplaceAll(apiErr.Code, token, "[redacted]")
+			return
+		}
+		if strings.Contains(err.Error(), token) {
 			err = errors.New(strings.ReplaceAll(err.Error(), token, "[redacted]"))
 		}
 	}()
@@ -153,6 +175,10 @@ func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, 
 
 	responseBody, err := io.ReadAll(resp.Body)
 	if err != nil {
+		text := fmt.Sprintf("failed to read response: %v", err)
+		if resp.StatusCode >= 400 {
+			return nil, &APIError{Status: resp.StatusCode, text: text, cause: err}
+		}
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
 
@@ -161,14 +187,17 @@ func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, 
 		if msg == "" {
 			msg = http.StatusText(resp.StatusCode)
 		}
+		apiErr := &APIError{Status: resp.StatusCode, Code: errorCode(responseBody)}
 		// A 401 keeps the stored credentials: the user decides when to log in again.
 		if resp.StatusCode == http.StatusUnauthorized {
-			return nil, fmt.Errorf("API error (401): %s. Run 'zenfra login'", msg)
+			apiErr.text = fmt.Sprintf("API error (401): %s. Run 'zenfra login'", msg)
+			return nil, apiErr
 		}
 		if resp.StatusCode == http.StatusForbidden {
 			msg += neededRoleHint(responseBody, resp.Header.Get("WWW-Authenticate"))
 		}
-		return nil, fmt.Errorf("API error (%d): %s", resp.StatusCode, msg)
+		apiErr.text = fmt.Sprintf("API error (%d): %s", resp.StatusCode, msg)
+		return nil, apiErr
 	}
 
 	return responseBody, nil
@@ -243,6 +272,23 @@ func errorMessage(body []byte) string {
 		}
 	}
 	return strings.TrimSpace(string(body))
+}
+
+// errorCode is the wire code of an error body: the first non-empty string of
+// error, then code, else empty. Each field is decoded on its own, so a field
+// of another type neither hides the other nor changes the message.
+func errorCode(body []byte) string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return ""
+	}
+	for _, key := range []string{"error", "code"} {
+		var v string
+		if json.Unmarshal(fields[key], &v) == nil && v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func (c *Client) GetMe() (*types.User, error) {

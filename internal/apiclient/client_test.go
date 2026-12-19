@@ -6,6 +6,7 @@ package apiclient
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -350,6 +351,137 @@ func TestDoRequest403NamesNeededRole(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Commands choose a hint by the status and the wire code, never by the text.
+func TestDoRequestErrorIsTyped(t *testing.T) {
+	tests := []struct {
+		name, body, code, text string
+		status                 int
+	}{
+		{"error key", `{"error":"not_found","message":"cloud integration not found"}`, "not_found",
+			"API error (404): cloud integration not found", 404},
+		{"code key", `{"code":"x","message":"m"}`, "x", "API error (409): m", 409},
+		{"error before code", `{"error":"e","code":"c","message":"m"}`, "e", "API error (422): m", 422},
+		{"plain text", "upstream unavailable\n", "", "API error (502): upstream unavailable", 502},
+		{"numeric code keeps the text", `{"code":500,"message":"m"}`, "", "API error (500): m", 500},
+		{"empty body", "", "", "API error (500): Internal Server Error", 500},
+		{"string error, numeric code", `{"error":"not_found","code":404,"message":"m"}`, "not_found",
+			"API error (404): m", 404},
+		{"numeric error, string code", `{"error":404,"code":"not_found","message":"m"}`, "not_found",
+			"API error (404): {\"error\":404,\"code\":\"not_found\",\"message\":\"m\"}", 404},
+		{"401", `{"error":"unauthorized","message":"invalid or expired token"}`, "unauthorized",
+			"API error (401): invalid or expired token. Run 'zenfra login'", 401},
+		{"403", `{"error":"forbidden","message":"not allowed"}`, "forbidden", "API error (403): not allowed", 403},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateHome(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer server.Close()
+
+			client := &Client{httpClient: newHTTPClient(), baseURL: server.URL}
+			_, err := client.DoRequest("GET", "/test", nil)
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("error %v (%T) is not an *APIError", err, err)
+			}
+			if apiErr.Status != tt.status || apiErr.Code != tt.code {
+				t.Errorf("Status, Code = %d, %q; want %d, %q", apiErr.Status, apiErr.Code, tt.status, tt.code)
+			}
+			if err.Error() != tt.text {
+				t.Errorf("text = %q, want %q", err.Error(), tt.text)
+			}
+		})
+	}
+}
+
+// The redaction of the key keeps the type of the error.
+func TestRedactedErrorStaysTyped(t *testing.T) {
+	isolateHome(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"not_found","message":"no zenfra_synthetic_key"}`))
+	}))
+	defer server.Close()
+
+	client := &Client{httpClient: newHTTPClient(), baseURL: server.URL, token: "zenfra_synthetic_key"}
+	_, err := client.DoRequest("GET", "/test", nil)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != 404 || apiErr.Code != "not_found" {
+		t.Fatalf("error %v (%T) lost its status or code", err, err)
+	}
+	if err.Error() != "API error (404): no [redacted]" {
+		t.Errorf("text = %q", err.Error())
+	}
+}
+
+// A body that cannot be read keeps the known status; the cause stays reachable.
+func TestUnreadableErrorBodyKeepsStatus(t *testing.T) {
+	isolateHome(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"not_found"`))
+	}))
+	defer server.Close()
+
+	client := &Client{httpClient: newHTTPClient(), baseURL: server.URL}
+	_, err := client.DoRequest("GET", "/test", nil)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != 404 || apiErr.Code != "" {
+		t.Fatalf("error %v (%T): want an *APIError with status 404 and no code", err, err)
+	}
+	if err.Error() != "failed to read response: unexpected EOF" {
+		t.Errorf("text = %q", err.Error())
+	}
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("errors.Is(err, io.ErrUnexpectedEOF) = false for %v", err)
+	}
+}
+
+// A success status with a body that cannot be read stays a plain error.
+func TestUnreadableSuccessBodyIsNotAPIError(t *testing.T) {
+	isolateHome(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok"`))
+	}))
+	defer server.Close()
+
+	client := &Client{httpClient: newHTTPClient(), baseURL: server.URL}
+	_, err := client.DoRequest("GET", "/test", nil)
+	var apiErr *APIError
+	if err == nil || errors.As(err, &apiErr) {
+		t.Fatalf("error %v (%T): want a plain error", err, err)
+	}
+	if !strings.HasPrefix(err.Error(), "failed to read response: ") {
+		t.Errorf("text = %q", err.Error())
+	}
+}
+
+// A key in the wire code only is redacted too, though no command prints Code.
+func TestRedactsKeyFromCode(t *testing.T) {
+	isolateHome(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"zenfra_synthetic_key","message":"m"}`))
+	}))
+	defer server.Close()
+
+	client := &Client{httpClient: newHTTPClient(), baseURL: server.URL, token: "zenfra_synthetic_key"}
+	_, err := client.DoRequest("GET", "/test", nil)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("error %v (%T) is not an *APIError", err, err)
+	}
+	if apiErr.Code != "[redacted]" || err.Error() != "API error (400): m" {
+		t.Errorf("Code, text = %q, %q", apiErr.Code, err.Error())
 	}
 }
 
