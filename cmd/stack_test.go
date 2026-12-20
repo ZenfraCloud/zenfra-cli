@@ -572,3 +572,343 @@ func TestStackUpdateSourceFlagRules(t *testing.T) {
 		})
 	}
 }
+
+// createAttachArgs are the stack create arguments with the two cloud
+// integration flags; the stack goes into space c001, where ca01 is in scope.
+func createAttachArgs(integration, permission string, extra ...string) []string {
+	return append([]string{"stack", "create", "--state-mode", "managed", "--name", "network",
+		"--space-id", "65f0c0ffee0000000000c001", "--engine", "opentofu", "--engine-version", "1.8.0",
+		"--git-repository", "https://git.example.test/infra.git",
+		"--cloud-integration-id", integration, "--cloud-integration-permission", permission}, extra...)
+}
+
+// createAttachAPI answers the integration list with list, POST /stacks with
+// stack, and the attach with attachStatus and attachBody.
+func createAttachAPI(t *testing.T, list, stack string, attachStatus int, attachBody string) *testAPI {
+	t.Helper()
+	api := newTestAPIFunc(t, func(r apiRequest) (int, string) {
+		switch {
+		case r.Method == "GET" && r.Path == "/api/v1/cloud/integrations":
+			return http.StatusOK, list
+		case r.Method == "POST" && r.Path == "/api/v1/stacks":
+			return http.StatusCreated, stack
+		}
+		return attachStatus, attachBody
+	})
+	testEnv(t, api.URL)
+	t.Setenv("ZENFRA_API_TOKEN", "zenfra_synthetic_key")
+	return api
+}
+
+// requestLine is "METHOD path[?query]" of each request.
+func requestLines(api *testAPI) []string {
+	var lines []string
+	for _, r := range api.Requests() {
+		line := r.Method + " " + r.Path
+		if r.Query != "" {
+			line += "?" + r.Query
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+const (
+	preflightLine = "GET /api/v1/cloud/integrations?space_id=65f0c0ffee0000000000c001"
+	attachLine    = "POST " + ciPath
+)
+
+// The flags go together, the ID is not blank, and the permission is exact,
+// before any request.
+func TestStackCreateCloudIntegrationRefused(t *testing.T) {
+	base := []string{"stack", "create", "--state-mode", "managed", "--name", "n", "--space-id", "c1",
+		"--engine", "opentofu", "--engine-version", "1.8.0", "--git-repository", "https://git.example.test/r.git"}
+	for _, tt := range []struct {
+		name  string
+		extra []string
+		want  string
+	}{
+		{"id only", []string{"--cloud-integration-id", ciID}, "--cloud-integration-id and --cloud-integration-permission go together"},
+		{"permission only", []string{"--cloud-integration-permission", "read"}, "--cloud-integration-id and --cloud-integration-permission go together"},
+		{"blank id", []string{"--cloud-integration-id", " ", "--cloud-integration-permission", "read"}, "--cloud-integration-id must not be blank"},
+		{"empty permission", []string{"--cloud-integration-id", ciID, "--cloud-integration-permission", ""}, "--cloud-integration-permission must be read or write"},
+		{"spaces", []string{"--cloud-integration-id", ciID, "--cloud-integration-permission", "  "}, "--cloud-integration-permission must be read or write"},
+		{"leading space", []string{"--cloud-integration-id", ciID, "--cloud-integration-permission", " write"}, "--cloud-integration-permission must be read or write"},
+		{"capital", []string{"--cloud-integration-id", ciID, "--cloud-integration-permission", "Write"}, "--cloud-integration-permission must be read or write"},
+		{"admin", []string{"--cloud-integration-id", ciID, "--cloud-integration-permission", "admin"}, "--cloud-integration-permission must be read or write"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			api := writeAPI(t, fixture(t, "stack.json"))
+			_, _, err := runCLI(t, append(append([]string{}, base...), tt.extra...)...)
+			noRequest(t, api, err, tt.want)
+		})
+	}
+}
+
+// The integration is checked first, the stack is created, then attached; the
+// stack stays the only object on stdout.
+func TestStackCreateCloudIntegration(t *testing.T) {
+	for _, permission := range []string{"read", "write"} {
+		for _, format := range []string{"table", "json", "yaml"} {
+			t.Run(permission+" -o "+format, func(t *testing.T) {
+				write := permission == "write"
+				api := createAttachAPI(t, fixture(t, "cloud_integrations_list.json"), fixture(t, "stack.json"),
+					http.StatusCreated, attachAnswer(t, map[string]any{"write": write}))
+				stdout, stderr, err := runCLI(t, createAttachArgs(ciID, permission, "-o", format)...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := requestLines(api); !reflect.DeepEqual(got, []string{preflightLine, "POST /api/v1/stacks", attachLine}) {
+					t.Errorf("requests = %q", got)
+				}
+				if body := api.Requests()[2].Body; !reflect.DeepEqual(body, map[string]any{"stack_id": ciStack, "read": true, "write": write}) {
+					t.Errorf("attach body = %v", body)
+				}
+				switch format {
+				case "json":
+					if obj := decodeOnly(t, stdout); obj["id"] != ciStack || obj["integration_id"] != nil {
+						t.Errorf("stdout is not the stack: %v", obj)
+					}
+				case "yaml":
+					if !strings.HasPrefix(stdout, "id: "+ciStack+"\n") || strings.Contains(stdout, "integration_id") {
+						t.Errorf("stdout is not the stack:\n%s", stdout)
+					}
+				default:
+					if !strings.Contains(stdout, "ID: "+ciStack+"\n") || strings.Contains(stdout, "Attachment ID") {
+						t.Errorf("stdout is not the stack:\n%s", stdout)
+					}
+				}
+				line := "Cloud integration " + ciID + " attached to stack " + ciStack + " (attachment 65f0c0ffee0000000000cb01, permission " +
+					permission + "). For its external IDs: zenfra cloud-integration list-attachments " + ciID
+				if !strings.Contains(stderr, "created successfully") || !strings.Contains(stderr, line) {
+					t.Errorf("stderr = %q, want the success line and %q", stderr, line)
+				}
+				if strings.Contains(stderr, "zenfra@") {
+					t.Errorf("stderr has an external ID: %q", stderr)
+				}
+			})
+		}
+	}
+}
+
+// IDs are compared by value: the list and the attach answer are lower case.
+func TestStackCreateCloudIntegrationUpperCaseID(t *testing.T) {
+	api := createAttachAPI(t, fixture(t, "cloud_integrations_list.json"), fixture(t, "stack.json"),
+		http.StatusCreated, fixture(t, "cloud_attachment.json"))
+	if _, _, err := runCLI(t, createAttachArgs(strings.ToUpper(ciID), "write")...); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(api.Requests()); n != 3 {
+		t.Errorf("sent %d requests, want 3", n)
+	}
+}
+
+// A refused preflight sends only the GET: the stack is not created.
+func TestStackCreateCloudIntegrationPreflight(t *testing.T) {
+	var list map[string]any
+	_ = json.Unmarshal([]byte(fixture(t, "cloud_integrations_list.json")), &list)
+	list["integrations"].([]any)[0].(map[string]any)["status"] = "disabled"
+	disabled, _ := json.Marshal(list)
+	for _, tt := range []struct {
+		name, list, want string
+		status           int
+	}{
+		{"not listed", `{"integrations":[],"total":0}`, "not found, or not in space 65f0c0ffee0000000000c001 or a parent space of it", 200},
+		{"disabled", string(disabled), "is disabled, not active", 200},
+		{"list error", `{"error":"internal","message":"boom"}`, "API error (500): boom", 500},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			api := newTestAPI(t, tt.status, tt.list)
+			testEnv(t, api.URL)
+			t.Setenv("ZENFRA_API_TOKEN", "zenfra_synthetic_key")
+			_, _, err := runCLI(t, createAttachArgs(ciID, "read")...)
+			if err == nil {
+				t.Fatal("want an error")
+			}
+			for _, want := range []string{tt.want, "the stack was not created",
+				"zenfra cloud-integration list --space-id 65f0c0ffee0000000000c001"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error does not contain %q:\n%s", want, err)
+				}
+			}
+			if got := requestLines(api); !reflect.DeepEqual(got, []string{preflightLine}) {
+				t.Errorf("requests = %q, want only the preflight", got)
+			}
+		})
+	}
+}
+
+// A status the CLI does not know is not repeated: it comes from the server.
+func TestStackCreateCloudIntegrationUnknownStatus(t *testing.T) {
+	var list map[string]any
+	_ = json.Unmarshal([]byte(fixture(t, "cloud_integrations_list.json")), &list)
+	list["integrations"].([]any)[0].(map[string]any)["status"] = "zenfra_synthetic_key"
+	b, _ := json.Marshal(list)
+	api := newTestAPI(t, http.StatusOK, string(b))
+	testEnv(t, api.URL)
+	t.Setenv("ZENFRA_API_TOKEN", "zenfra_synthetic_key")
+	_, _, err := runCLI(t, createAttachArgs(ciID, "read")...)
+	if err == nil || !strings.Contains(err.Error(), "is not active") || strings.Contains(err.Error(), "zenfra_synthetic_key") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// Any failure after the create: exit error, nothing on stdout, the stack ID
+// and the steps to check first, then to attach with the requested permission.
+func TestStackCreateCloudIntegrationAttachFails(t *testing.T) {
+	for _, tt := range []struct {
+		name, permission, body string
+		status                 int
+		hint                   bool
+	}{
+		{"500", "write", `{"error":"internal","message":"failed to fetch stack for response"}`, 500, false},
+		{"409", "write", `{"error":"attachment_exists","message":"attachment already exists"}`, 409, false},
+		{"422", "read", `{"error":"integration_not_active","message":"integration is not active"}`, 422, false},
+		{"404 not_found", "read", `{"error":"not_found","message":"cloud integration not found"}`, 404, true},
+		{"undecodable", "read", `{"id":`, 201, false},
+		{"null", "write", "null", 201, false},
+		{"empty object", "write", "{}", 201, false},
+		{"empty id", "write", attachAnswer(t, map[string]any{"id": ""}), 201, false},
+		{"other stack", "write", attachAnswer(t, map[string]any{"stack_id": "65f0c0ffee0000000000d002"}), 201, false},
+		{"no write field", "write", attachAnswer(t, map[string]any{"write": nil}), 201, false},
+		{"write on a read request", "read", attachAnswer(t, map[string]any{"write": true}), 201, false},
+	} {
+		for _, format := range []string{"table", "json", "yaml"} {
+			t.Run(tt.name+" -o "+format, func(t *testing.T) {
+				api := createAttachAPI(t, fixture(t, "cloud_integrations_list.json"), fixture(t, "stack.json"), tt.status, tt.body)
+				stdout, stderr, err := runCLI(t, createAttachArgs(ciID, tt.permission, "-o", format)...)
+				write := tt.permission == "write"
+				checkFirst(t, err, stdout, stderr, tt.permission, true, write)
+				for _, want := range []string{"stack " + ciStack + " was created, but the attach of cloud integration " + ciID +
+					" failed or could not be confirmed"} {
+					if !strings.Contains(stderr, want) {
+						t.Errorf("stderr does not contain %q:\n%s", want, stderr)
+					}
+				}
+				if strings.Contains(stderr, "created successfully") {
+					t.Errorf("stderr has the success line:\n%s", stderr)
+				}
+				hint := "zenfra cloud-integration list --space-id 65f0c0ffee0000000000c001"
+				if got := strings.Contains(stderr, hint); got != tt.hint {
+					t.Errorf("hint shown = %t, want %t:\n%s", got, tt.hint, stderr)
+				}
+				if got := requestLines(api); !reflect.DeepEqual(got, []string{preflightLine, "POST /api/v1/stacks", attachLine}) {
+					t.Errorf("requests = %q", got)
+				}
+			})
+		}
+	}
+}
+
+// A state mode mismatch stops before the attach.
+func TestStackCreateCloudIntegrationStateModeMismatch(t *testing.T) {
+	api := createAttachAPI(t, fixture(t, "cloud_integrations_list.json"), stackAnswer(t, `{"mode": "external"}`),
+		http.StatusCreated, fixture(t, "cloud_attachment.json"))
+	_, stderr, err := runCLI(t, createAttachArgs(ciID, "write")...)
+	if err == nil || !strings.Contains(stderr, "Do not run it") {
+		t.Errorf("err = %v, stderr:\n%s", err, stderr)
+	}
+	if got := requestLines(api); !reflect.DeepEqual(got, []string{preflightLine, "POST /api/v1/stacks"}) {
+		t.Errorf("requests = %q, want no attach", got)
+	}
+}
+
+// With the flags, the create must be confirmed before a grant: its own 201
+// and a valid stack ID. Else no attach, no success output, no value the
+// server sent, and the advice to look for the stack before a new create.
+func TestStackCreateCloudIntegrationCreateUnconfirmed(t *testing.T) {
+	stackWith := func(id any) string {
+		var obj map[string]any
+		_ = json.Unmarshal([]byte(fixture(t, "stack.json")), &obj)
+		obj["id"] = id
+		b, _ := json.Marshal(obj)
+		return string(b)
+	}
+	for _, tt := range []struct {
+		name, body, cause string
+		status            int
+	}{
+		{"202", fixture(t, "stack.json"), "unexpected answer: HTTP status 202, not 201", http.StatusAccepted},
+		{"200", fixture(t, "stack.json"), "unexpected answer: HTTP status 200, not 201", http.StatusOK},
+		{"null", "null", "the answer has no valid stack ID", http.StatusCreated},
+		{"empty object", "{}", "the answer has no valid stack ID", http.StatusCreated},
+		{"spaces id", stackWith("  "), "the answer has no valid stack ID", http.StatusCreated},
+		{"key as id", stackWith("zenfra_synthetic_key"), "the answer has no valid stack ID", http.StatusCreated},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			api := newTestAPIFunc(t, func(r apiRequest) (int, string) {
+				if r.Method == "GET" {
+					return http.StatusOK, fixture(t, "cloud_integrations_list.json")
+				}
+				return tt.status, tt.body
+			})
+			testEnv(t, api.URL)
+			t.Setenv("ZENFRA_API_TOKEN", "zenfra_synthetic_key")
+			stdout, stderr, err := runCLI(t, createAttachArgs(ciID, "write")...)
+			if err == nil {
+				t.Fatal("want an error")
+			}
+			for _, want := range []string{"the create of stack \"network\" could not be confirmed: " + tt.cause,
+				"no cloud integration was attached", "zenfra stack list --space-id 65f0c0ffee0000000000c001"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error does not contain %q:\n%s", want, err)
+				}
+			}
+			if stdout != "" || strings.Contains(stderr, "created successfully") || strings.Contains(stderr, "Usage:") {
+				t.Errorf("stdout %q, stderr:\n%s", stdout, stderr)
+			}
+			if strings.Contains(stderr, "zenfra_synthetic_key") {
+				t.Errorf("stderr shows the key:\n%s", stderr)
+			}
+			if got := requestLines(api); !reflect.DeepEqual(got, []string{preflightLine, "POST /api/v1/stacks"}) {
+				t.Errorf("requests = %q, want no attach", got)
+			}
+		})
+	}
+}
+
+// A redirect of the create is not followed, so no other stack gets the grant.
+func TestStackCreateCloudIntegrationCreateRedirect(t *testing.T) {
+	var after []string
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/api/v1/cloud/integrations":
+			_, _ = w.Write([]byte(fixture(t, "cloud_integrations_list.json")))
+		case r.Method == "POST" && r.URL.Path == "/api/v1/stacks":
+			http.Redirect(w, r, server.URL+"/api/v1/stacks/65f0c0ffee0000000000d001", http.StatusFound)
+		default:
+			after = append(after, r.Method+" "+r.URL.Path)
+			_, _ = w.Write([]byte(fixture(t, "stack.json")))
+		}
+	}))
+	t.Cleanup(server.Close)
+	testEnv(t, server.URL)
+	t.Setenv("ZENFRA_API_TOKEN", "zenfra_synthetic_key")
+	stdout, _, err := runCLI(t, createAttachArgs(ciID, "write")...)
+	if err == nil || !strings.Contains(err.Error(), "could not be confirmed: unexpected answer: HTTP status 302, not 201") {
+		t.Errorf("err = %v", err)
+	}
+	if stdout != "" || len(after) != 0 {
+		t.Errorf("stdout %q, requests after the create %q", stdout, after)
+	}
+}
+
+// An API error of the create keeps today's text: the stack was not created.
+func TestStackCreateCloudIntegrationCreateAPIError(t *testing.T) {
+	api := newTestAPIFunc(t, func(r apiRequest) (int, string) {
+		if r.Method == "GET" {
+			return http.StatusOK, fixture(t, "cloud_integrations_list.json")
+		}
+		return http.StatusBadRequest, `{"error":"invalid_engine","message":"unknown engine"}`
+	})
+	testEnv(t, api.URL)
+	t.Setenv("ZENFRA_API_TOKEN", "zenfra_synthetic_key")
+	_, _, err := runCLI(t, createAttachArgs(ciID, "write")...)
+	if err == nil || err.Error() != "failed to create stack: API error (400): unknown engine" {
+		t.Errorf("err = %v", err)
+	}
+	if got := requestLines(api); !reflect.DeepEqual(got, []string{preflightLine, "POST /api/v1/stacks"}) {
+		t.Errorf("requests = %q", got)
+	}
+}
