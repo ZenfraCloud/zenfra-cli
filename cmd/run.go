@@ -67,8 +67,10 @@ var runCreateCmd = &cobra.Command{
 Run types:
   TRACKED   plan, wait for approval, then apply
   PROPOSED  plan only (PLAN is an alias)
-  DESTROY   destroy the stack's resources
-  TASK      reserved: custom task commands are not supported yet`,
+  DESTROY   plan the destruction of the stack's resources, wait for approval, then destroy
+  TASK      reserved: custom task commands are not supported yet
+
+A DESTROY run with nothing to destroy finishes without approval.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		stackID, _ := cmd.Flags().GetString("stack-id")
 		runType, _ := cmd.Flags().GetString("type")
@@ -120,8 +122,9 @@ var runApproveCmd = &cobra.Command{
 	Use:     "approve <run-id>",
 	Aliases: []string{"confirm"},
 	Short:   "Approve a run",
-	Long: `Approve a TRACKED run that is AWAITING_APPROVAL. When the run needs more
-than one approval, the run applies after the last required approval.`,
+	Long: `Approve a TRACKED or DESTROY run that is AWAITING_APPROVAL. When the run
+needs more than one approval, the run applies after the last required approval.
+Approving a DESTROY run destroys the resources its plan lists.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := apiclient.New()
