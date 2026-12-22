@@ -101,14 +101,42 @@ func sameOrigin(a, b *url.URL) bool {
 	return auth.Origin(a) == auth.Origin(b)
 }
 
-func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, err error) {
+// APIError is an answer with HTTP status 400 or more. Code is the wire code
+// of the body ("error", else "code"). A command chooses a hint by Status and
+// Code, never by the English text.
+type APIError struct {
+	Status int
+	Code   string
+	text   string
+	cause  error // set when the error body could not be read
+}
+
+func (e *APIError) Error() string { return e.text }
+func (e *APIError) Unwrap() error { return e.cause }
+
+func (c *Client) DoRequest(method, path string, body interface{}) ([]byte, error) {
+	data, _, err := c.doRequest(method, path, body)
+	return data, err
+}
+
+// doRequest is DoRequest that also gives the HTTP status of an answer below 400.
+func (c *Client) doRequest(method, path string, body interface{}) (data []byte, status int, err error) {
 	if c.tokenErr != nil {
-		return nil, fmt.Errorf("%w. Run 'zenfra login' or set %s", c.tokenErr, auth.TokenEnv)
+		return nil, 0, fmt.Errorf("%w. Run 'zenfra login' or set %s", c.tokenErr, auth.TokenEnv)
 	}
 	token := c.token
 	// The server controls error bodies and redirect targets; never print the key from them.
 	defer func() {
-		if err != nil && token != "" && strings.Contains(err.Error(), token) {
+		if err == nil || token == "" {
+			return
+		}
+		var apiErr *APIError
+		if errors.As(err, &apiErr) {
+			apiErr.text = strings.ReplaceAll(apiErr.text, token, "[redacted]")
+			apiErr.Code = strings.ReplaceAll(apiErr.Code, token, "[redacted]")
+			return
+		}
+		if strings.Contains(err.Error(), token) {
 			err = errors.New(strings.ReplaceAll(err.Error(), token, "[redacted]"))
 		}
 	}()
@@ -118,14 +146,14 @@ func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, 
 	if body != nil {
 		jsonData, err := json.Marshal(body)
 		if err != nil {
-			return nil, fmt.Errorf("failed to marshal request body: %w", err)
+			return nil, 0, fmt.Errorf("failed to marshal request body: %w", err)
 		}
 		bodyReader = bytes.NewBuffer(jsonData)
 	}
 
 	req, err := http.NewRequest(method, c.baseURL+path, bodyReader)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, 0, fmt.Errorf("failed to create request: %w", err)
 	}
 
 	if body != nil {
@@ -135,14 +163,14 @@ func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, 
 
 	if token != "" {
 		if !keyTransportAllowed(req.URL) {
-			return nil, fmt.Errorf("refused to send the API key over plain HTTP to %s: use an https:// endpoint", req.URL.Host)
+			return nil, 0, fmt.Errorf("refused to send the API key over plain HTTP to %s: use an https:// endpoint", req.URL.Host)
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
+		return nil, 0, fmt.Errorf("request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -153,7 +181,11 @@ func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, 
 
 	responseBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
+		text := fmt.Sprintf("failed to read response: %v", err)
+		if resp.StatusCode >= 400 {
+			return nil, 0, &APIError{Status: resp.StatusCode, text: text, cause: err}
+		}
+		return nil, 0, fmt.Errorf("failed to read response: %w", err)
 	}
 
 	if resp.StatusCode >= 400 {
@@ -161,17 +193,20 @@ func (c *Client) DoRequest(method, path string, body interface{}) (data []byte, 
 		if msg == "" {
 			msg = http.StatusText(resp.StatusCode)
 		}
+		apiErr := &APIError{Status: resp.StatusCode, Code: errorCode(responseBody)}
 		// A 401 keeps the stored credentials: the user decides when to log in again.
 		if resp.StatusCode == http.StatusUnauthorized {
-			return nil, fmt.Errorf("API error (401): %s. Run 'zenfra login'", msg)
+			apiErr.text = fmt.Sprintf("API error (401): %s. Run 'zenfra login'", msg)
+			return nil, 0, apiErr
 		}
 		if resp.StatusCode == http.StatusForbidden {
 			msg += neededRoleHint(responseBody, resp.Header.Get("WWW-Authenticate"))
 		}
-		return nil, fmt.Errorf("API error (%d): %s", resp.StatusCode, msg)
+		apiErr.text = fmt.Sprintf("API error (%d): %s", resp.StatusCode, msg)
+		return nil, 0, apiErr
 	}
 
-	return responseBody, nil
+	return responseBody, resp.StatusCode, nil
 }
 
 // roleScope reads the needed role from the scope parameter of a 403
@@ -243,6 +278,23 @@ func errorMessage(body []byte) string {
 		}
 	}
 	return strings.TrimSpace(string(body))
+}
+
+// errorCode is the wire code of an error body: the first non-empty string of
+// error, then code, else empty. Each field is decoded on its own, so a field
+// of another type neither hides the other nor changes the message.
+func errorCode(body []byte) string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return ""
+	}
+	for _, key := range []string{"error", "code"} {
+		var v string
+		if json.Unmarshal(fields[key], &v) == nil && v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func (c *Client) GetMe() (*types.User, error) {
@@ -446,11 +498,120 @@ func (c *Client) ListVCSRepositories(integrationID string) ([]types.VCSRepositor
 	return decodeList[types.VCSRepository](data, "repositories")
 }
 
+// ListCloudIntegrations returns the cloud integrations of the organization;
+// with a space ID, those in scope for a stack in that space (that space and
+// its parents, inactive ones included). The API does not page this list.
+func (c *Client) ListCloudIntegrations(spaceID string) ([]types.CloudIntegration, error) {
+	data, err := c.DoRequest("GET", withFilter("/api/v1/cloud/integrations", "space_id", spaceID), nil)
+	if err != nil {
+		return nil, err
+	}
+	return decodeList[types.CloudIntegration](data, "integrations")
+}
+
+// wantStatus refuses an answer below 400 with another status than the one
+// the handler gives on success: a 202, or a redirect to a page of the same
+// origin, does not confirm a write.
+func wantStatus(got, want int) error {
+	if got != want {
+		return fmt.Errorf("unexpected answer: HTTP status %d, not %d", got, want)
+	}
+	return nil
+}
+
+// pathIDs refuses an ID that is empty, a dot segment, or has a path
+// delimiter, a percent sign or a backslash: it would change the request
+// target, and an attach could then write to another route. The error does not
+// repeat the ID: an attachment ID comes from the server and can hold the key.
+func pathIDs(ids ...string) error {
+	for _, id := range ids {
+		if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/?#%\`) {
+			return errors.New(`invalid ID: an ID is one path segment, without /, ?, #, % or \`)
+		}
+	}
+	return nil
+}
+
+// withoutRedirects is a copy of c that gives a redirect back as the answer.
+// A write is confirmed by its own status, never by that of the request a
+// redirect leads to.
+func (c *Client) withoutRedirects() *Client {
+	hc := *c.httpClient
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	cc := *c
+	cc.httpClient = &hc
+	return &cc
+}
+
+// ListCloudAttachments returns the attachments of a cloud integration; the
+// API does not page this list.
+func (c *Client) ListCloudAttachments(integrationID string) ([]types.CloudAttachment, error) {
+	if err := pathIDs(integrationID); err != nil {
+		return nil, err
+	}
+	data, err := c.DoRequest("GET", fmt.Sprintf("/api/v1/cloud/integrations/%s/attachments", integrationID), nil)
+	if err != nil {
+		return nil, err
+	}
+	return decodeList[types.CloudAttachment](data, "attachments")
+}
+
+func (c *Client) AttachCloudIntegration(integrationID string, req *types.AttachCloudIntegrationRequest) (*types.CloudAttachment, error) {
+	if err := pathIDs(integrationID); err != nil {
+		return nil, err
+	}
+	data, status, err := c.withoutRedirects().doRequest("POST", fmt.Sprintf("/api/v1/cloud/integrations/%s/attachments", integrationID), req)
+	if err != nil {
+		return nil, err
+	}
+	if err := wantStatus(status, http.StatusCreated); err != nil {
+		return nil, err
+	}
+
+	var att types.CloudAttachment
+	if err := json.Unmarshal(data, &att); err != nil {
+		return nil, fmt.Errorf("failed to parse attachment response: %w", err)
+	}
+
+	return &att, nil
+}
+
+func (c *Client) DetachCloudIntegration(integrationID, attachmentID string) error {
+	if err := pathIDs(integrationID, attachmentID); err != nil {
+		return err
+	}
+	_, status, err := c.withoutRedirects().doRequest("DELETE", fmt.Sprintf("/api/v1/cloud/integrations/%s/attachments/%s", integrationID, attachmentID), nil)
+	if err != nil {
+		return err
+	}
+	return wantStatus(status, http.StatusNoContent)
+}
+
 // CRUD operations for Stacks
 
 func (c *Client) CreateStack(req *types.CreateStackRequest) (*types.Stack, error) {
 	data, err := c.DoRequest("POST", "/api/v1/stacks", req)
 	if err != nil {
+		return nil, err
+	}
+
+	var stack types.Stack
+	if err := json.Unmarshal(data, &stack); err != nil {
+		return nil, fmt.Errorf("failed to parse stack response: %w", err)
+	}
+
+	return &stack, nil
+}
+
+// CreateStackConfirmed is CreateStack for a create that a cloud integration
+// attach follows: the answer must be the create's own 201, not a redirect or
+// a 202, as it says which stack gets the grant.
+func (c *Client) CreateStackConfirmed(req *types.CreateStackRequest) (*types.Stack, error) {
+	data, status, err := c.withoutRedirects().doRequest("POST", "/api/v1/stacks", req)
+	if err != nil {
+		return nil, err
+	}
+	if err := wantStatus(status, http.StatusCreated); err != nil {
 		return nil, err
 	}
 

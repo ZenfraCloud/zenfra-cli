@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/ZenfraCloud/zenfra-cli/internal/apiclient"
@@ -122,14 +123,38 @@ repository IDs. The server checks the engine, the version and the source.
 
 --state-mode says who owns the Terraform state. It has no default, and it
 cannot be changed after the stack is created:
-` + stateModeValues,
-	// PreRunE runs before Cobra's required-flag check, so a missing
-	// --state-mode and a wrong value get the same message. Exact values only.
+` + stateModeValues + `
+
+--cloud-integration-id with --cloud-integration-permission attaches a cloud
+integration to the new stack; the two flags go together. The permission has
+no default:
+` + permissionValues + `
+The integration is checked before the stack is created: it must be in the
+space of the stack or a parent space of it, and active. It is attached after
+the stack is created. When the create itself cannot be confirmed, nothing
+is attached. When the attach fails or its answer cannot be confirmed, the
+stack stays: the command exits with status 1, prints nothing on stdout, and
+tells how to check the attachments before you attach again.
+'zenfra cloud-integration' attaches, detaches and lists integrations later.`,
+	// PreRunE runs before Cobra's required-flag and flag-group checks, so a
+	// missing and a wrong value get the same message. Exact values only.
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		if m := flagValue(cmd, "state-mode"); m != "managed" && m != "external" {
 			return fmt.Errorf("--state-mode must be managed or external; it cannot be changed after creation:\n%s", stateModeValues)
 		}
-		return nil
+		f := cmd.Flags()
+		id, perm := f.Changed("cloud-integration-id"), f.Changed("cloud-integration-permission")
+		if !id && !perm {
+			return nil
+		}
+		if !id || !perm {
+			return errors.New("--cloud-integration-id and --cloud-integration-permission go together")
+		}
+		if err := notBlank("--cloud-integration-id", flagValue(cmd, "cloud-integration-id")); err != nil {
+			return err
+		}
+		_, _, err := attachPermission("--cloud-integration-permission", flagValue(cmd, "cloud-integration-permission"))
+		return err
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		flag := func(name string) string { return flagValue(cmd, name) }
@@ -159,9 +184,30 @@ cannot be changed after the stack is created:
 		}
 
 		client := apiclient.New()
-		stack, err := client.CreateStack(req)
+		integrationID, permission := flag("cloud-integration-id"), flag("cloud-integration-permission")
+		attach := cmd.Flags().Changed("cloud-integration-id")
+		if attach {
+			if err := integrationInScope(client, integrationID, req.SpaceID); err != nil {
+				return err
+			}
+		}
+		var stack *types.Stack
+		var err error
+		if !attach {
+			stack, err = client.CreateStack(req)
+		} else if stack, err = client.CreateStackConfirmed(req); err == nil && !objectID(stack.ID) {
+			err = errors.New("the answer has no valid stack ID")
+		}
 		if err != nil {
-			return fmt.Errorf("failed to create stack: %w", err)
+			var apiErr *apiclient.APIError
+			if !attach || errors.As(err, &apiErr) {
+				return fmt.Errorf("failed to create stack: %w", err)
+			}
+			// The stack can exist, but which one is not known: no grant.
+			cmd.SilenceUsage = true
+			return fmt.Errorf("the create of stack %q could not be confirmed: %s, so no cloud integration was attached. "+
+				"A stack can exist although its create was not confirmed: check with 'zenfra stack list --space-id %s' "+
+				"before you create it again", req.Name, err, req.SpaceID)
 		}
 		// Another mode in the answer: no output, so a script does not go on
 		// with the stack. No delete and no retry; the user decides.
@@ -171,7 +217,25 @@ cannot be changed after the stack is created:
 				"Do not run it. To delete it: zenfra stack delete %s", stack.ID, got, req.StateManagement.Mode, stack.ID)
 		}
 
+		// After the create, any failure of the attach gives no output and the
+		// same steps: look first, then attach with the same permission. No
+		// detach, no delete and no retry.
+		var att *types.CloudAttachment
+		if attach {
+			read, write, _ := attachPermission("--cloud-integration-permission", permission)
+			if att, err = attachConfirmed(client, integrationID, stack.ID, read, write); err != nil {
+				cmd.SilenceUsage = true
+				return fmt.Errorf("stack %s was created, but the attach of cloud integration %s failed or could not be confirmed: %s",
+					stack.ID, integrationID, attachFailure(err, integrationID, stack.ID, req.SpaceID, permission, read, write))
+			}
+		}
+
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Stack '%s' created successfully!\n", stack.Name)
+		// No external ID here: a custom one would go into CI logs.
+		if att != nil {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Cloud integration %s attached to stack %s (attachment %s, permission %s). "+
+				"For its external IDs: zenfra cloud-integration list-attachments %s\n", integrationID, stack.ID, att.ID, permission, integrationID)
+		}
 		return formatters.PrintOutput(stack)
 	},
 }
@@ -247,6 +311,9 @@ you do not give. A change to a Git repository URL turns off the stack's runs on
 push and its pull request plans.
 A change of the source alone needs an API key with at least the Write role;
 a change with --name or --worker-pool-id needs the Admin role.
+To attach or detach a cloud integration, use 'zenfra cloud-integration attach'
+and 'zenfra cloud-integration detach'; 'zenfra cloud-integration
+list-attachments' lists the stacks of an integration.
 The state mode (managed or external) is fixed when the stack is created. To
 use the other mode, create a new stack; Zenfra does not move existing state
 to it.`,
@@ -437,6 +504,9 @@ func init() {
 	stackCreateCmd.MarkFlagsRequiredTogether(vcsSourceFlags...)
 	stackCreateCmd.MarkFlagsMutuallyExclusive("git-repository", "vcs-repository-id")
 	stackCreateCmd.MarkFlagsOneRequired("git-repository", "vcs-repository-id")
+	stackCreateCmd.Flags().String("cloud-integration-id", "", "Cloud integration to attach to the new stack")
+	stackCreateCmd.Flags().String("cloud-integration-permission", "", "read or write (with --cloud-integration-id; no default)")
+	stackCreateCmd.MarkFlagsRequiredTogether("cloud-integration-id", "cloud-integration-permission")
 
 	// Update command flags
 	stackUpdateCmd.Flags().StringP("name", "n", "", "New name for the stack")

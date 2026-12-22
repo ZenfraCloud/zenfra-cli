@@ -137,6 +137,7 @@ zenfra stack create --state-mode <managed|external> --name <name> --space-id <sp
                     (--git-repository <https-url> |
                      --vcs-provider <provider> --vcs-integration-id <id> --vcs-repository-id <id>)
                     [--git-branch <branch>] [--git-path <dir>] [--slug <slug>] [--worker-pool-id <pool-id>]
+                    [--cloud-integration-id <integration-id> --cloud-integration-permission <read|write>]
 zenfra stack update <stack-id> [--name <name>] [--worker-pool-id <pool-id>]
                     [--git-repository <https-url> |
                      --vcs-provider <provider> --vcs-integration-id <id> --vcs-repository-id <id>]
@@ -147,6 +148,12 @@ zenfra stack detach-bundle <stack-id> --bundle-id <bundle-id>
 
 # VCS integrations (the repository IDs for a stack source)
 zenfra vcs-integration list-repositories <integration-id>
+
+# Cloud integrations
+zenfra cloud-integration list [--space-id <space-id>]
+zenfra cloud-integration list-attachments <integration-id>
+zenfra cloud-integration attach <integration-id> --stack-id <stack-id> --permission <read|write>
+zenfra cloud-integration detach <integration-id> --stack-id <stack-id>
 
 # Configuration bundles (edit the bundle content in the web app)
 zenfra bundle list
@@ -203,6 +210,42 @@ zenfra config get api_url
   the branch and path you do not give. A `stack update` that changes only the
   source needs an API key with at least the Write role; `stack create` and a
   `stack update` with `--name` or `--worker-pool-id` need the Admin role.
+- A cloud integration gives the runs of a stack cloud credentials when it is
+  attached to the stack. Create the integration in the Zenfra web app. Copy
+  the policy from its Trust Policy tab and apply it to the IAM role in AWS.
+  `cloud-integration list --space-id <space-id>` lists the
+  integrations in scope for a stack in that space: those of that space and
+  of its parent spaces, inactive ones included. Only an active integration
+  can be attached. `cloud-integration list-attachments` shows the stacks of
+  an integration with Read, Write and the external ID of each phase.
+- `cloud-integration attach --permission` and `stack create
+  --cloud-integration-permission` have no default and take exactly `read` or
+  `write`. `read` gives credentials to the plan phase. `write` gives them to
+  the plan phase and to the apply phase, where applies, destroys and tasks
+  change infrastructure. The permission selects the phase and its external
+  ID; the IAM permissions of the role decide what the credentials can do.
+  The CLI never makes a write-only attachment. To change the permission,
+  detach and attach again.
+- For each phase, a run uses the oldest attachment of its stack that has the
+  needed permission: Read for the plan phase, Write for the apply phase. When
+  the integration of that attachment is not active, the phase fails; Zenfra
+  does not try the next attachment. A new attachment does not replace an
+  older one, so with more than one attachment the plan phase and the apply
+  phase can use different integrations and different roles.
+- `stack create --cloud-integration-id` checks the integration before it
+  creates the stack: the integration must be in scope for the space and
+  active. When the create itself cannot be confirmed, nothing is attached.
+  The integration is attached after the create. When the attach fails or its
+  answer cannot be confirmed, the stack stays: the command exits with status
+  1 and prints nothing on stdout. The attachment can be saved all the same,
+  so check `cloud-integration list-attachments` first. If the stack is
+  listed, compare its Read and Write with the requested permission before
+  you change anything. Attach again with the same permission only if the
+  list works and the stack is not in it. `cloud-integration attach` fails in
+  the same way. A script checks the exit status before it reads the output.
+- `cloud-integration attach`, `cloud-integration detach` and `stack create`
+  need an API key with the Admin role; `cloud-integration list` and
+  `list-attachments` need at least the Read role.
 - `run approve` records your approval of a `TRACKED` or `DESTROY` run. When
   the run needs more approvals, the CLI shows "approval N of M recorded" and
   the run keeps waiting. Approving a destroy run destroys the resources its

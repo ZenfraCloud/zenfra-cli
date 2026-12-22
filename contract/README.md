@@ -46,6 +46,7 @@ rename or remove one, and add a new one to the harness first. A missing or empty
 | `ZENFRA_CONTRACT_VCS_PROVIDER` | provider of `VCS_REPOSITORY_ID`, such as `gitlab` |
 | `ZENFRA_CONTRACT_VCS_INTEGRATION_ID` | active VCS integration of the organization, usable from `SPACE_ID` |
 | `ZENFRA_CONTRACT_VCS_REPOSITORY_ID` | enabled repository of `VCS_INTEGRATION_ID` that a stack in `SPACE_ID` can use |
+| `ZENFRA_CONTRACT_CLOUD_INTEGRATION_ID` | active AWS integration in `SPACE_ID`, fake role, never verified |
 
 `make contract` also sets `ZENFRA_CLI_BIN`, the path of the binary it built.
 

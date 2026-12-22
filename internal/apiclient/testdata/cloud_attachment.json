@@ -1,0 +1,17 @@
+{
+  "id": "65f0c0ffee0000000000cb01",
+  "organization_id": "65f0c0ffee0000000000b001",
+  "integration_id": "65f0c0ffee0000000000ca01",
+  "stack_id": "65f0c0ffee0000000000d001",
+  "read": true,
+  "write": true,
+  "is_auto_attached": false,
+  "created_at": "2026-03-02T09:00:00Z",
+  "created_by": "65f0c0ffee0000000000a001",
+  "external_id": "zenfra@65f0c0ffee0000000000b001@65f0c0ffee0000000000ca01@network@write",
+  "permission": "write",
+  "external_ids": {
+    "read": "zenfra@65f0c0ffee0000000000b001@65f0c0ffee0000000000ca01@network@read",
+    "write": "zenfra@65f0c0ffee0000000000b001@65f0c0ffee0000000000ca01@network@write"
+  }
+}
